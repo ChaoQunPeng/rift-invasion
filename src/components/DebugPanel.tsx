@@ -1,0 +1,91 @@
+import React from 'react';
+import { useGameStore } from '../state/GameState';
+import type { ControlMode } from '../types/game';
+
+interface DebugPanelProps {
+  onClose: () => void;
+  onChangeMode: (mode: ControlMode) => void;
+  onToggleCamera: (enable: boolean) => void;
+  onToggleTargetMode: (enable: boolean) => void;
+  onRecalibrate: () => void;
+}
+
+export const DebugPanel: React.FC<DebugPanelProps> = ({
+  onClose,
+  onChangeMode,
+  onToggleCamera,
+  onToggleTargetMode,
+  onRecalibrate,
+}) => {
+  const telemetry = useGameStore((s) => s.telemetry);
+  const controlMode = useGameStore((s) => s.controlMode);
+  const cameraPermission = useGameStore((s) => s.cameraPermission);
+  const orientationPermission = useGameStore((s) => s.orientationPermission);
+  const cameraActive = useGameStore((s) => s.cameraActive);
+  const debugTargetMode = useGameStore((s) => s.debugTargetMode);
+
+  const fmt = (v: number | null) => (v === null ? 'null' : `${v.toFixed(1)}°`);
+
+  return (
+    <div className="debug-panel" onPointerDown={(e) => e.stopPropagation()}>
+      <div className="debug-header">
+        <span>DEV TELEMETRY</span>
+        <button type="button" className="debug-close" onClick={onClose}>
+          ✕
+        </button>
+      </div>
+
+      <div className="debug-rows">
+        <div>
+          FPS: <strong>{telemetry.fps}</strong> ({telemetry.quality.toUpperCase()})
+        </div>
+        <div>
+          存活怪物: <strong>{telemetry.enemyCount}</strong>
+        </div>
+        <div>
+          摄像机朝向: Y <strong>{telemetry.yawDeg}°</strong> / P{' '}
+          <strong>{telemetry.pitchDeg}°</strong> / R <strong>{telemetry.rollDeg}°</strong>
+        </div>
+        <div>
+          传感器原始: α {fmt(telemetry.orientation.alpha)} · β{' '}
+          {fmt(telemetry.orientation.beta)} · γ {fmt(telemetry.orientation.gamma)}
+        </div>
+        <div>
+          屏幕角度: {telemetry.orientation.screenAngle}° · 信号:{' '}
+          <strong>{telemetry.orientation.hasSignal ? 'LIVE' : 'NONE'}</strong>
+        </div>
+        <div>
+          权限: CAM={cameraPermission} ({cameraActive ? 'ON' : 'OFF'}) | ORI=
+          {orientationPermission}
+        </div>
+      </div>
+
+      <div className="debug-controls">
+        <button
+          type="button"
+          className="debug-btn"
+          onClick={() => onChangeMode(controlMode === 'ar' ? 'desktop' : 'ar')}
+        >
+          模式：{controlMode === 'ar' ? 'AR 体感' : '桌面鼠标'}
+        </button>
+        <button
+          type="button"
+          className="debug-btn"
+          onClick={() => onToggleCamera(!cameraActive)}
+        >
+          摄像头：{cameraActive ? '开' : '关'}
+        </button>
+        <button
+          type="button"
+          className="debug-btn"
+          onClick={() => onToggleTargetMode(!debugTargetMode)}
+        >
+          固定靶测试：{debugTargetMode ? '开' : '关'}
+        </button>
+        <button type="button" className="debug-btn" onClick={onRecalibrate}>
+          重新校准
+        </button>
+      </div>
+    </div>
+  );
+};

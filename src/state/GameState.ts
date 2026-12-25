@@ -41,8 +41,6 @@ const defaults = {
   mode: 'endless' as MatchMode,
   controlMode: 'ar' as ControlMode,
   useCameraInDesktop: false,
-  damageVibration: false,
-  killVibration: false,
   aimAssist: false,
   autoFire: false,
   records: { survival: 0, classic: 0, training: 0, endless: 0 },
@@ -74,8 +72,6 @@ export function parseProfile(raw: string | null): typeof defaults {
       mode: validModes.includes(parsed.mode as MatchMode) ? (parsed.mode as MatchMode) : defaults.mode,
       controlMode: parsed.controlMode === 'desktop' ? 'desktop' : 'ar',
       useCameraInDesktop: Boolean(parsed.useCameraInDesktop),
-      damageVibration: Boolean(parsed.damageVibration),
-      killVibration: Boolean(parsed.killVibration),
       aimAssist: Boolean(parsed.aimAssist),
       autoFire: Boolean(parsed.autoFire),
       records,
@@ -137,6 +133,10 @@ interface GameStore extends Readonly<typeof initialCombat>, Readonly<typeof defa
   hitMarkerAt: number;
   hitMarker: 'hit' | 'crit' | 'kill';
   damageFlashAt: number;
+  damageFlashEnhanced: boolean;
+  screenShakeAt: number;
+  screenShakeKind: 'kill' | 'damage';
+  screenShakeSeq: number;
   recalibratedAt: number;
   damageNumbers: DamageNumberItem[];
 
@@ -168,7 +168,8 @@ interface GameStore extends Readonly<typeof initialCombat>, Readonly<typeof defa
     reloadProgress?: number;
   }) => void;
   triggerHitMarker: (isKill: boolean, isCrit: boolean) => void;
-  triggerDamageFlash: () => void;
+  triggerDamageFlash: (enhanced?: boolean) => void;
+  triggerScreenShake: (kind: 'kill' | 'damage') => void;
   triggerRecalibrated: () => void;
   pushDamageNumber: (item: Omit<DamageNumberItem, 'id' | 'createdAt'>) => void;
   pruneDamageNumbers: (now: number) => void;
@@ -221,6 +222,10 @@ export const useGameStore = create<GameStore>((set, get) => ({
   hitMarkerAt: 0,
   hitMarker: 'hit',
   damageFlashAt: 0,
+  damageFlashEnhanced: false,
+  screenShakeAt: 0,
+  screenShakeKind: 'kill',
+  screenShakeSeq: 0,
   recalibratedAt: 0,
   damageNumbers: [],
 
@@ -257,6 +262,10 @@ export const useGameStore = create<GameStore>((set, get) => ({
       hitMarkerAt: 0,
       hitMarker: 'hit',
       damageFlashAt: 0,
+      damageFlashEnhanced: false,
+      screenShakeAt: 0,
+      screenShakeKind: 'kill',
+      screenShakeSeq: 0,
       recalibratedAt: 0,
       damageNumbers: [],
       radarBlips: [],
@@ -269,7 +278,15 @@ export const useGameStore = create<GameStore>((set, get) => ({
   triggerHitMarker: (isKill, isCrit) =>
     set({ hitMarkerAt: performance.now(), hitMarker: isKill ? 'kill' : isCrit ? 'crit' : 'hit' }),
 
-  triggerDamageFlash: () => set({ damageFlashAt: performance.now() }),
+  triggerDamageFlash: (enhanced = false) =>
+    set({ damageFlashAt: performance.now(), damageFlashEnhanced: enhanced }),
+
+  triggerScreenShake: (kind) =>
+    set((state) => ({
+      screenShakeAt: performance.now(),
+      screenShakeKind: kind,
+      screenShakeSeq: state.screenShakeSeq + 1,
+    })),
 
   triggerRecalibrated: () => set({ recalibratedAt: performance.now() }),
 

@@ -50,6 +50,10 @@ export const HUD: React.FC<HUDProps> = ({
   const hitMarkerAt = useGameStore((s) => s.hitMarkerAt);
   const hitMarker = useGameStore((s) => s.hitMarker);
   const damageFlashAt = useGameStore((s) => s.damageFlashAt);
+  const damageFlashEnhanced = useGameStore((s) => s.damageFlashEnhanced);
+  const screenShakeAt = useGameStore((s) => s.screenShakeAt);
+  const screenShakeKind = useGameStore((s) => s.screenShakeKind);
+  const screenShakeSeq = useGameStore((s) => s.screenShakeSeq);
   const recalibratedAt = useGameStore((s) => s.recalibratedAt);
   const controlMode = useGameStore((s) => s.controlMode);
   const debugNoReload = useGameStore((s) => s.debugNoReload);
@@ -60,6 +64,7 @@ export const HUD: React.FC<HUDProps> = ({
 
   const [showHitMarker, setShowHitMarker] = useState(false);
   const [showDamageFlash, setShowDamageFlash] = useState(false);
+  const [showKillFeedback, setShowKillFeedback] = useState(false);
   const [showCalibToast, setShowCalibToast] = useState(false);
 
   useEffect(() => {
@@ -73,12 +78,22 @@ export const HUD: React.FC<HUDProps> = ({
 
   useEffect(() => {
     // 选卡和暂停结束后不重播已经过期的受击及校准提示。
-    const remaining = 260 - (performance.now() - damageFlashAt);
+    const duration = damageFlashEnhanced ? 320 : 260;
+    const remaining = duration - (performance.now() - damageFlashAt);
     if (!damageFlashAt || remaining <= 0) return;
     setShowDamageFlash(true);
     const t = window.setTimeout(() => setShowDamageFlash(false), remaining);
     return () => window.clearTimeout(t);
-  }, [damageFlashAt]);
+  }, [damageFlashAt, damageFlashEnhanced]);
+
+  useEffect(() => {
+    if (screenShakeKind !== 'kill' || !screenShakeAt || !screenShakeSeq) return;
+    const remaining = 240 - (performance.now() - screenShakeAt);
+    if (remaining <= 0) return;
+    setShowKillFeedback(true);
+    const t = window.setTimeout(() => setShowKillFeedback(false), remaining);
+    return () => window.clearTimeout(t);
+  }, [screenShakeAt, screenShakeKind, screenShakeSeq]);
 
   useEffect(() => {
     const remaining = 1400 - (performance.now() - recalibratedAt);
@@ -101,7 +116,8 @@ export const HUD: React.FC<HUDProps> = ({
   return (
     <div className="hud-root">
       {/* Screen-edge red damage flash */}
-      <div className={`damage-vignette ${showDamageFlash ? 'active' : ''}`} />
+      <div className={`damage-vignette ${showDamageFlash ? 'active' : ''} ${damageFlashEnhanced ? 'enhanced' : ''}`} />
+      {showKillFeedback && <div key={`kill-flash-${screenShakeSeq}`} className="kill-feedback-flash" />}
       {pulseAt > 0 && performance.now() - pulseAt < 500 && (
         <div key={pulseAt} className="pulse-wave" />
       )}
@@ -277,6 +293,10 @@ export const HUD: React.FC<HUDProps> = ({
             <span className="hm-bar b3" />
             <span className="hm-bar b4" />
           </div>
+        )}
+
+        {showKillFeedback && (
+          <div key={`kill-ring-${screenShakeSeq}`} className="kill-shockwave" />
         )}
 
         {isReloading && (

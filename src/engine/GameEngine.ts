@@ -548,10 +548,14 @@ export class GameEngine {
 
     const killed = kills > store.kills;
     const hasCrit = crits > store.crits;
-    if (killed && store.killVibration) vibrate(24);
+    let killFallback = false;
+    if (killed) {
+      killFallback = !vibrate(24);
+      if (killFallback) store.triggerScreenShake('kill');
+    }
     if (shieldBroken) this.audio.playShieldHit(true);
     else if (shieldAbsorbed) this.audio.playShieldHit(false);
-    this.audio.playHit(killed, hasCrit);
+    this.audio.playHit(killed, hasCrit, killFallback);
     store.triggerHitMarker(killed, hasCrit);
     useGameStore.setState({
       health: this.health, kills, score, combo, comboRemaining: this.comboRemaining,
@@ -563,12 +567,13 @@ export class GameEngine {
 
   private applyPlayerDamage(amount: number): void {
     this.health = Math.max(0, this.health - amount);
-    this.audio.playPlayerDamage();
+    const damageFallback = !vibrate([45, 35, 45]);
+    this.audio.playPlayerDamage(damageFallback);
     this.cameraController.addShake(0.085);
 
     const store = useGameStore.getState();
-    if (store.damageVibration) vibrate([45, 35, 45]);
-    store.triggerDamageFlash();
+    if (damageFallback) store.triggerScreenShake('damage');
+    store.triggerDamageFlash(damageFallback);
     store.updateHudMetrics({ health: this.health });
 
     if (this.health <= 0) {

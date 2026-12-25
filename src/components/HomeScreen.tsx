@@ -1,5 +1,4 @@
 import React, { useState } from 'react';
-import { supportsVibration } from '../engine/PlatformAdapter';
 import { endlessWave, useGameStore } from '../state/GameState';
 import type { ControlMode } from '../types/game';
 
@@ -14,19 +13,13 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onStart }) => {
   const record = useGameStore((s) => s.records.endless);
   const longest = useGameStore((s) => s.longest);
   const [starting, setStarting] = useState(false);
-  const [settingsOpen, setSettingsOpen] = useState(false);
-  const damageVibration = useGameStore((s) => s.damageVibration);
-  const killVibration = useGameStore((s) => s.killVibration);
   const cameraError = useGameStore((s) => s.cameraError);
   const orientationError = useGameStore((s) => s.orientationError);
   const useCameraInDesktop = useGameStore((s) => s.useCameraInDesktop);
   const setUseCameraInDesktop = useGameStore((s) => s.setUseCameraInDesktop);
 
-  const vibrationSupported = supportsVibration();
-
   /** 权限请求期间锁定选择，避免重复创建摄像头流和开局。 */
   const start = async (control: ControlMode) => {
-    setSettingsOpen(false);
     setStarting(true);
     useGameStore.setState({ mode: 'endless' });
     try {
@@ -47,63 +40,6 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onStart }) => {
       <div className="home-jelly-orb orb-amber" />
       <div className="home-rift-ring ring-a" />
       <div className="home-rift-ring ring-b" />
-
-      {/* Top-right settings trigger & vibration popover */}
-      <div className="home-top-actions">
-        <button
-          type="button"
-          className={`icon-btn home-settings-btn ${settingsOpen ? 'active' : ''}`}
-          aria-label="设置"
-          aria-expanded={settingsOpen}
-          title="震动设置"
-          onClick={() => setSettingsOpen((open) => !open)}
-        >
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <circle cx="12" cy="12" r="3" />
-            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z" />
-          </svg>
-        </button>
-
-        {settingsOpen && (
-          <>
-            <div className="popover-backdrop" onClick={() => setSettingsOpen(false)} />
-            <div className="home-settings-popover" role="dialog" aria-label="震动设置">
-              <div className="settings-popover-header">
-                <span>触觉反馈设置</span>
-                <button
-                  type="button"
-                  className="settings-close-btn"
-                  aria-label="关闭设置"
-                  onClick={() => setSettingsOpen(false)}
-                >
-                  ✕
-                </button>
-              </div>
-              <label className={`settings-toggle-row ${!vibrationSupported ? 'disabled' : ''}`}>
-                <span>受击震动</span>
-                <input
-                  type="checkbox"
-                  disabled={!vibrationSupported}
-                  checked={damageVibration}
-                  onChange={(e) => useGameStore.setState({ damageVibration: e.target.checked })}
-                />
-              </label>
-              <label className={`settings-toggle-row ${!vibrationSupported ? 'disabled' : ''}`}>
-                <span>击杀震动</span>
-                <input
-                  type="checkbox"
-                  disabled={!vibrationSupported}
-                  checked={killVibration}
-                  onChange={(e) => useGameStore.setState({ killVibration: e.target.checked })}
-                />
-              </label>
-              {!vibrationSupported && (
-                <p className="settings-unsupported-hint">当前设备或浏览器暂不支持震动反馈</p>
-              )}
-            </div>
-          </>
-        )}
-      </div>
 
       <div className="home-hero">
         <div className="home-tag">AR 霓虹果冻灵体 · 3DoF 体感射击</div>

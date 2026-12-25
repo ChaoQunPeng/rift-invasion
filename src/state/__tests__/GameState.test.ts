@@ -40,6 +40,8 @@ describe('GameState 纯逻辑与存档兼容', () => {
     it('兼容旧版残留字段并补齐缺失的 records 子字段', () => {
       const legacy = JSON.stringify({
         weapon: 'shotgun',
+        damageVibration: true,
+        killVibration: true,
         mode: 'classic',
         records: { classic: 1200 },
         longest: 65.5,
@@ -54,6 +56,8 @@ describe('GameState 纯逻辑与存档兼容', () => {
       expect(profile.discovered).toEqual(['eye', 'lord']);
       expect(profile.gold).toBe(true);
       expect(profile.violet).toBe(true);
+      expect('damageVibration' in profile).toBe(false);
+      expect('killVibration' in profile).toBe(false);
     });
 
     it('过滤非法枚举和负数/NaN 数值', () => {
@@ -88,6 +92,33 @@ describe('GameState 纯逻辑与存档兼容', () => {
       discover('lord');
       expect(useGameStore.getState().discovered).toEqual(['eye', 'lord']);
       expect(useGameStore.getState().violet).toBe(true);
+    });
+  });
+
+  describe('降级画面震动与强化受击反馈状态', () => {
+    beforeEach(() => {
+      useGameStore.getState().resetMatch();
+    });
+
+    it('触发画面震动时递增序列号并区分击杀/受击类型，resetMatch 时清空', () => {
+      useGameStore.getState().triggerScreenShake('kill');
+      let state = useGameStore.getState();
+      expect(state.screenShakeKind).toBe('kill');
+      expect(state.screenShakeSeq).toBe(1);
+      expect(state.screenShakeAt).toBeGreaterThan(0);
+
+      useGameStore.getState().triggerScreenShake('damage');
+      useGameStore.getState().triggerDamageFlash(true);
+      state = useGameStore.getState();
+      expect(state.screenShakeKind).toBe('damage');
+      expect(state.screenShakeSeq).toBe(2);
+      expect(state.damageFlashEnhanced).toBe(true);
+
+      useGameStore.getState().resetMatch();
+      state = useGameStore.getState();
+      expect(state.screenShakeSeq).toBe(0);
+      expect(state.screenShakeAt).toBe(0);
+      expect(state.damageFlashEnhanced).toBe(false);
     });
   });
 });

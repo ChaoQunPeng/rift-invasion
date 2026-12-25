@@ -1,0 +1,15 @@
+node_modules
+dist
+dist-ssr
+.git
+.github
+.cloudflare
+.vscode
+.idea
+.DS_Store
+*.log
+*.local
+.env
+.env.*
+coverage
+docs

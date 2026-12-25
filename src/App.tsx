@@ -18,7 +18,11 @@ export const App: React.FC = () => {
   const showDebugPanel = useGameStore((s) => s.showDebugPanel);
   const setShowDebugPanel = useGameStore((s) => s.setShowDebugPanel);
   const controlMode = useGameStore((s) => s.controlMode);
+  const screenShakeSeq = useGameStore((s) => s.screenShakeSeq);
+  const screenShakeKind = useGameStore((s) => s.screenShakeKind);
+  const screenShakeAt = useGameStore((s) => s.screenShakeAt);
   const [showBestiary, setShowBestiary] = useState(false);
+  const [viewportShakeClass, setViewportShakeClass] = useState('');
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasHostRef = useRef<HTMLDivElement | null>(null);
@@ -29,6 +33,24 @@ export const App: React.FC = () => {
       setShowBestiary(false);
     }
   }, [phase]);
+
+  // 无硬件震动设备降级：通过交替关键帧名对整个视口触发微震动，避免重挂载摄像头与画布。
+  useEffect(() => {
+    if (phase !== 'playing' || !screenShakeSeq || !screenShakeAt) {
+      setViewportShakeClass('');
+      return;
+    }
+    const duration = screenShakeKind === 'damage' ? 260 : 140;
+    const remaining = duration - (performance.now() - screenShakeAt);
+    if (remaining <= 0) {
+      setViewportShakeClass('');
+      return;
+    }
+    const parity = screenShakeSeq % 2 === 0 ? 'a' : 'b';
+    setViewportShakeClass(`shake-${screenShakeKind}-${parity}`);
+    const timer = window.setTimeout(() => setViewportShakeClass(''), remaining);
+    return () => window.clearTimeout(timer);
+  }, [phase, screenShakeSeq, screenShakeKind, screenShakeAt]);
 
   // Initialize GameEngine once and dispose cleanly on unmount
   useEffect(() => {
@@ -93,24 +115,25 @@ export const App: React.FC = () => {
 
   return (
     <div className="game-viewport">
-      {/* Layer 1 (Bottom): Real Rear Camera Video Feed */}
-      <video
-        ref={videoRef}
-        className={`camera-layer ${cameraActive && phase !== 'home' ? 'visible' : ''}`}
-        playsInline
-        muted
-        autoPlay
-      />
+      <div className={`game-viewport-stage ${viewportShakeClass}`}>
+        {/* Layer 1 (Bottom): Real Rear Camera Video Feed */}
+        <video
+          ref={videoRef}
+          className={`camera-layer ${cameraActive && phase !== 'home' ? 'visible' : ''}`}
+          playsInline
+          muted
+          autoPlay
+        />
 
-      {/* Layer 2 (Middle): Transparent Three.js 3D Overlay */}
-      <div
-        ref={canvasHostRef}
-        className={`three-layer ${phase === 'home' ? 'hidden' : ''}`}
-        onClick={handleCanvasClick}
-      />
+        {/* Layer 2 (Middle): Transparent Three.js 3D Overlay */}
+        <div
+          ref={canvasHostRef}
+          className={`three-layer ${phase === 'home' ? 'hidden' : ''}`}
+          onClick={handleCanvasClick}
+        />
 
-      {/* Layer 3 (Top): Sci-Fi HUD & Screens */}
-      <div className="ui-layer">
+        {/* Layer 3 (Top): Sci-Fi HUD & Screens */}
+        <div className="ui-layer">
         {phase === 'home' && <HomeScreen onStart={handleStart} />}
 
         {phase === 'playing' && (
@@ -171,6 +194,7 @@ export const App: React.FC = () => {
             onRecalibrate={() => engineRef.current?.recalibrate()}
           />
         )}
+        </div>
       </div>
     </div>
   );

@@ -22,15 +22,24 @@ export function onVisibilityChange(listener: (hidden: boolean) => void): () => v
 }
 
 export function supportsVibration(): boolean {
-  return typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function';
+  if (typeof navigator === 'undefined' || typeof navigator.vibrate !== 'function') {
+    return false;
+  }
+  // 桌面端（如桌面 Chrome）虽暴露 navigator.vibrate 但无物理马达，仅对粗指针移动触控设备启用硬件震动。
+  if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+    return window.matchMedia('(pointer: coarse)').matches;
+  }
+  return typeof navigator.maxTouchPoints === 'number' && navigator.maxTouchPoints > 0;
 }
 
-export function vibrate(pattern: number | number[]): void {
-  if (typeof navigator === 'undefined' || typeof navigator.vibrate !== 'function') return;
+/** 尝试触发设备硬件震动；返回 false 时由调用方降级为画面微震动与强化视听反馈。 */
+export function vibrate(pattern: number | number[]): boolean {
+  if (!supportsVibration()) return false;
   try {
-    navigator.vibrate(pattern);
+    return Boolean(navigator.vibrate(pattern));
   } catch {
-    // 忽略部分浏览器在未交互或省电策略下的震动限制
+    // 部分浏览器在未交互或省电策略下会拦截震动，统一返回 false 触发降级反馈
+    return false;
   }
 }
 

@@ -149,7 +149,7 @@ export class AudioManager {
     osc.stop(now + 0.46);
   }
 
-  public playHit(isKill: boolean, isCrit = false): void {
+  public playHit(isKill: boolean, isCrit = false, enhancedFeedback = false): void {
     if (!this.ensureReady()) return;
     const ctx = this.ctx!;
     const now = ctx.currentTime;
@@ -167,6 +167,21 @@ export class AudioManager {
     gain.connect(this.masterGain!);
     osc.start(now);
     osc.stop(now + 0.085);
+
+    // 无硬件震动时，击杀叠加短促低频敲击感，补足触觉反馈。
+    if (isKill && enhancedFeedback) {
+      const thump = ctx.createOscillator();
+      const thumpGain = ctx.createGain();
+      thump.type = 'sine';
+      thump.frequency.setValueAtTime(118, now);
+      thump.frequency.exponentialRampToValueAtTime(42, now + 0.09);
+      thumpGain.gain.setValueAtTime(0.32, now);
+      thumpGain.gain.exponentialRampToValueAtTime(0.001, now + 0.095);
+      thump.connect(thumpGain);
+      thumpGain.connect(this.masterGain!);
+      thump.start(now);
+      thump.stop(now + 0.1);
+    }
 
     // 暴击叠加清脆高频泛音，与普通命中区分开。
     if (isCrit) {
@@ -409,7 +424,7 @@ export class AudioManager {
     osc.stop(now + 0.22);
   }
 
-  public playPlayerDamage(): void {
+  public playPlayerDamage(enhancedFeedback = false): void {
     if (!this.ensureReady()) return;
     const ctx = this.ctx!;
     const now = ctx.currentTime;
@@ -427,6 +442,39 @@ export class AudioManager {
     gain.connect(this.masterGain!);
     osc.start(now);
     osc.stop(now + 0.27);
+
+    // 无硬件震动时，受击叠加双脉冲低频闷击与短促冲击噪声，模拟双震手感。
+    if (enhancedFeedback) {
+      for (const offset of [0, 0.085]) {
+        const t = now + offset;
+        const sub = ctx.createOscillator();
+        const subGain = ctx.createGain();
+        sub.type = 'sine';
+        sub.frequency.setValueAtTime(92, t);
+        sub.frequency.exponentialRampToValueAtTime(34, t + 0.08);
+        subGain.gain.setValueAtTime(0.34, t);
+        subGain.gain.exponentialRampToValueAtTime(0.001, t + 0.085);
+        sub.connect(subGain);
+        subGain.connect(this.masterGain!);
+        sub.start(t);
+        sub.stop(t + 0.09);
+      }
+
+      const noise = ctx.createBufferSource();
+      noise.buffer = this.getNoiseBuffer(ctx);
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(640, now);
+      filter.frequency.exponentialRampToValueAtTime(180, now + 0.14);
+      const nGain = ctx.createGain();
+      nGain.gain.setValueAtTime(0.24, now);
+      nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
+      noise.connect(filter);
+      filter.connect(nGain);
+      nGain.connect(this.masterGain!);
+      noise.start(now);
+      noise.stop(now + 0.16);
+    }
   }
 
   public playGameEnd(victory: boolean): void {

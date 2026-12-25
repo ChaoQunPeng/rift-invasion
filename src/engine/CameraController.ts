@@ -79,6 +79,9 @@ export class CameraController {
   }
 
   public recalibrate(): void {
+    // 校准时清除上一发射击或受击留下的镜头偏移。
+    this.shakeIntensity = 0;
+    this.recoilPitch = 0;
     if (this.mode === 'ar' && this.orientation.isSignalActive()) {
       this.orientation.recalibrate();
     } else {
@@ -90,10 +93,14 @@ export class CameraController {
   }
 
   public addShake(amount: number): void {
+    // 真实体感下固定摄像头背景无法同步抖动，使用 HUD 红晕传达受击。
+    if (this.mode === 'ar' && this.orientation.isSignalActive()) return;
     this.shakeIntensity = Math.min(0.14, this.shakeIntensity + amount);
   }
 
   public addRecoil(amount: number): void {
+    // 体感瞄准仅保留枪模后坐，避免虚拟目标相对实景跳动。
+    if (this.mode === 'ar' && this.orientation.isSignalActive()) return;
     this.recoilPitch = Math.min(0.06, this.recoilPitch + amount);
   }
 

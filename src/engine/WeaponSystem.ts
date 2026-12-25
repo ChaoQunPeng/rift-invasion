@@ -1,22 +1,32 @@
 import * as THREE from 'three';
-import { MAGAZINE_SIZE } from '../state/GameState';
+import { MAGAZINE_SIZE, magazines, type Weapon } from '../state/GameState';
+import type { Levels } from './Progression';
 import type { Enemy } from './Enemy';
 import type { EnemyManager } from './EnemyManager';
 
-export interface ShotOutcome {
-  fired: boolean;
-  emptyClick: boolean;
-  hit: boolean;
+// 一次开火只扣一发子弹，每个目标单独结算伤害和击杀。
+export interface Impact {
+  enemy: Enemy;
   isKill: boolean;
   isCrit: boolean;
   damage: number;
-  enemy?: Enemy;
-  muzzlePos: THREE.Vector3;
-  targetPos: THREE.Vector3;
+  shieldHit?: 'absorb' | 'break';
+  origin: THREE.Vector3;
+  point: THREE.Vector3;
+  visible: boolean;
   screenX: number;
   screenY: number;
 }
 
+export interface ShotOutcome {
+  muzzlePos: THREE.Vector3;
+  impacts: Impact[];
+  missPoint?: THREE.Vector3;
+}
+
+// 自动开火只认准星直击，辅助模式只修正手动射击的擦边弹。
+type FireMode = 'manual' | 'assisted' | 'auto';
+const ASSIST_ANGLE = THREE.MathUtils.degToRad(1.5);
 const CENTER_NDC = new THREE.Vector2(0, 0);
 
 /**
@@ -32,14 +42,17 @@ export class WeaponSystem {
   private readonly muzzleFlashMesh: THREE.Mesh;
   private readonly energyRailMat: THREE.MeshStandardMaterial;
 
+  private shotgun = false;
+  private readonly bodyMat: THREE.MeshStandardMaterial;
   private ammo = MAGAZINE_SIZE;
-  private readonly maxAmmo = MAGAZINE_SIZE;
+  private maxAmmo = MAGAZINE_SIZE;
+  private infiniteAmmo = false;
   private isReloading = false;
   private reloadTimer = 0;
-  private readonly reloadDuration = 1.35;
+  private reloadDuration = 1.35;
 
   private fireCooldown = 0;
-  private readonly fireInterval = 0.135;
+  private fireInterval = 0.135;
   private triggerHeld = false;
 
   // Visual recoil & flash state
@@ -50,7 +63,8 @@ export class WeaponSystem {
   // Reusable vectors
   private readonly muzzleWorld = new THREE.Vector3();
   private readonly targetWorld = new THREE.Vector3();
-  private readonly rayDir = new THREE.Vector3();
+  private readonly assistPoint = new THREE.Vector3();
+  private readonly hits: THREE.Intersection[] = [];
   private readonly projVec = new THREE.Vector3();
 
   constructor(camera: THREE.PerspectiveCamera) {
@@ -60,7 +74,7 @@ export class WeaponSystem {
     this.weaponGroup.position.set(0.24, -0.27, -0.52);
 
     // Build procedural futuristic pulse emitter
-    const bodyMat = new THREE.MeshStandardMaterial({
+    const bodyMat = this.bodyMat = new THREE.MeshStandardMaterial({
       color: 0x0f172a,
       roughness: 0.35,
       metalness: 0.85,
@@ -140,18 +154,34 @@ export class WeaponSystem {
     return this.isReloading ? Math.min(1, 1 - this.reloadTimer / this.reloadDuration) : 0;
   }
 
+  public setInfiniteAmmo(enabled: boolean): void {
+    this.infiniteAmmo = enabled;
+    if (enabled) {
+      this.isReloading = false;
+      this.reloadTimer = 0;
+      this.ammo = this.maxAmmo;
+    }
+  }
+
   public setTriggerHeld(held: boolean): void {
     this.triggerHeld = held;
   }
 
   public startReload(): boolean {
-    if (this.isReloading || this.ammo >= this.maxAmmo) return false;
+    if (this.infiniteAmmo || this.isReloading || this.ammo >= this.maxAmmo) return false;
     this.isReloading = true;
     this.reloadTimer = this.reloadDuration;
     return true;
   }
 
-  public reset(): void {
+  /** 开局装备选定武器和已解锁涂装，局内强化独立计算。 */
+  public reset(weapon: Weapon, color: number): void {
+    this.shotgun = weapon === 'shotgun';
+    this.maxAmmo = magazines[weapon];
+    this.reloadDuration = this.shotgun ? 1.9 : 1.35;
+    this.fireInterval = this.shotgun ? 0.65 : 0.135;
+    this.weaponGroup.scale.set(this.shotgun ? 1.35 : 1, 1, this.shotgun ? 0.82 : 1);
+    this.bodyMat.color.setHex(color);
     this.ammo = this.maxAmmo;
     this.isReloading = false;
     this.reloadTimer = 0;
@@ -163,7 +193,8 @@ export class WeaponSystem {
 
   public update(
     dt: number,
-    enemyManager: EnemyManager
+    enemyManager: EnemyManager,
+    settings: { aimAssist: boolean; autoFire: boolean; levels: Levels }
   ): { shot: ShotOutcome | null; reloadStarted: boolean; reloadCompleted: boolean } {
     this.idleTime += dt;
     this.fireCooldown = Math.max(0, this.fireCooldown - dt);
@@ -181,19 +212,11 @@ export class WeaponSystem {
       }
     }
 
-    // Auto-fire while trigger is held
+    // 手动输入优先，所有开火方式共用弹匣、换弹和射速限制。
     let shot: ShotOutcome | null = null;
-    if (this.triggerHeld && this.fireCooldown <= 0) {
-      if (this.isReloading) {
-        // Wait for reload to finish
-      } else if (this.ammo > 0) {
-        shot = this.executeShot(enemyManager);
-        if (this.ammo === 0) {
-          reloadStarted = this.startReload();
-        }
-      } else {
-        reloadStarted = this.startReload();
-      }
+    if (this.triggerHeld || settings.autoFire) {
+      const mode = this.triggerHeld ? (settings.aimAssist ? 'assisted' : 'manual') : 'auto';
+      ({ shot, reloadStarted } = this.tryFireOnce(enemyManager, mode, settings.levels));
     }
 
     // Update weapon animation (sway, recoil kickback, reload tilt)
@@ -232,7 +255,7 @@ export class WeaponSystem {
     if (this.isReloading) {
       this.energyRailMat.emissive.setHex(0xa855f7);
       this.energyRailMat.emissiveIntensity = 1.2 + Math.sin(this.idleTime * 16) * 0.8;
-    } else if (this.ammo <= 6) {
+    } else if (this.ammo <= this.maxAmmo * 0.2) {
       this.energyRailMat.emissive.setHex(0xf43f5e);
       this.energyRailMat.emissiveIntensity = 1.5;
     } else {
@@ -243,35 +266,22 @@ export class WeaponSystem {
     return { shot, reloadStarted, reloadCompleted };
   }
 
-  public tryFireOnce(enemyManager: EnemyManager): {
+  /** 点射、长按和自动射击共用的单次开火入口。 */
+  public tryFireOnce(enemyManager: EnemyManager, mode: FireMode, levels: Levels): {
     shot: ShotOutcome | null;
     reloadStarted: boolean;
   } {
     if (this.isReloading || this.fireCooldown > 0) {
       return { shot: null, reloadStarted: false };
     }
-    if (this.ammo <= 0) {
+    if (!this.infiniteAmmo && this.ammo <= 0) {
       const reloadStarted = this.startReload();
-      return {
-        shot: {
-          fired: false,
-          emptyClick: true,
-          hit: false,
-          isKill: false,
-          isCrit: false,
-          damage: 0,
-          muzzlePos: new THREE.Vector3(),
-          targetPos: new THREE.Vector3(),
-          screenX: 50,
-          screenY: 50,
-        },
-        reloadStarted,
-      };
+      return { shot: null, reloadStarted };
     }
 
-    const shot = this.executeShot(enemyManager);
+    const shot = this.executeShot(enemyManager, mode, levels);
     let reloadStarted = false;
-    if (this.ammo === 0) {
+    if (!this.infiniteAmmo && this.ammo === 0) {
       reloadStarted = this.startReload();
     }
     return { shot, reloadStarted };
@@ -291,68 +301,161 @@ export class WeaponSystem {
     });
   }
 
-  private executeShot(enemyManager: EnemyManager): ShotOutcome {
-    this.ammo = Math.max(0, this.ammo - 1);
-    this.fireCooldown = this.fireInterval;
+  /** 找到与准星角距最小的目标边缘，只向内修正少许，保持摄像头朝向不变。 */
+  private assistRay(targets: THREE.Mesh[]): void {
+    const ray = this.raycaster.ray;
+    let bestGap = ASSIST_ANGLE;
+    let selected = false;
+    for (const target of targets) {
+      const center = this.projVec.setFromMatrixPosition(target.matrixWorld);
+      const offset = this.targetWorld.subVectors(center, ray.origin);
+      const depth = offset.dot(ray.direction);
+      if (depth <= 0) continue;
+
+      // 单位球的世界半径已包含出场缩放。以轮廓为基准，远近目标都有相同的角度容差。
+      const radius = target.matrixWorld.getMaxScaleOnAxis();
+      const gap = offset.angleTo(ray.direction) - Math.asin(radius / offset.length());
+      if (gap >= bestGap) continue;
+      bestGap = gap;
+      selected = true;
+      ray.at(depth, this.assistPoint).sub(center).setLength(radius * 0.88).add(center);
+    }
+    if (!selected) return;
+
+    // 按修正后的方向重新检测所有目标，避免穿透前方怪物。
+    ray.lookAt(this.assistPoint);
+    this.raycaster.intersectObjects(targets, false, this.hits);
+  }
+
+  /** 确认目标后再扣弹，自动瞄准落空时不产生后坐力或开火冷却。 */
+  private executeShot(enemyManager: EnemyManager, mode: FireMode, levels: Levels): ShotOutcome | null {
+    this.camera.updateMatrixWorld(true);
+    this.raycaster.setFromCamera(CENTER_NDC, this.camera);
+    const targets = enemyManager.getRaycastTargets();
+    this.hits.length = 0;
+    this.raycaster.intersectObjects(targets, false, this.hits);
+    if (mode === 'auto' && !this.hits.length) return null;
+    const assisted = mode === 'assisted' && !this.hits.length;
+    if (assisted) this.assistRay(targets);
+
+    if (!this.infiniteAmmo) this.ammo--;
+    this.fireCooldown = this.fireInterval / (1 + levels.haste * 0.25);
     this.recoilOffset = 0.065;
     this.flashTimer = 0.06;
-
-    this.camera.updateMatrixWorld(true);
     this.muzzleAnchor.getWorldPosition(this.muzzleWorld);
 
-    this.raycaster.setFromCamera(CENTER_NDC, this.camera);
-    this.rayDir.copy(this.raycaster.ray.direction);
-
-    const targets = enemyManager.getRaycastTargets();
-    const hits = this.raycaster.intersectObjects(targets, false);
-
-    if (hits.length > 0) {
-      const firstHit = hits[0];
-      const enemyId = firstHit.object.userData.enemyId as string | undefined;
-      const enemy = enemyId ? enemyManager.getEnemyById(enemyId) : undefined;
-
-      if (enemy && enemy.isAlive()) {
-        // Compute slight damage variation & critical hit near center
-        const distFromEnemyCenter = firstHit.point.distanceTo(enemy.root.position);
-        const isCrit = distFromEnemyCenter < enemy.config.hitRadius * 0.45;
-        const baseDmg = 24;
-        const damage = Math.round((isCrit ? baseDmg * 1.45 : baseDmg) + (Math.random() * 4 - 2));
-        const isKill = enemy.takeDamage(damage, this.rayDir);
-
-        // Project hit point to screen percentage for floating damage number
-        this.projVec.copy(firstHit.point).project(this.camera);
-        const screenX = (this.projVec.x * 0.5 + 0.5) * 100 + (Math.random() * 6 - 3);
-        const screenY = (-this.projVec.y * 0.5 + 0.5) * 100 + (Math.random() * 4 - 2);
-
-        return {
-          fired: true,
-          emptyClick: false,
-          hit: true,
-          isKill,
-          isCrit,
-          damage,
-          enemy,
-          muzzlePos: this.muzzleWorld.clone(),
-          targetPos: firstHit.point.clone(),
-          screenX,
-          screenY,
-        };
+    const muzzlePos = this.muzzleWorld.clone();
+    const impacts: Impact[] = [];
+    // 中心弹沿用辅助修正，外围六弹按相机局部方向均匀散布。整枪只扣一次弹。
+    const ray = this.raycaster.ray;
+    const forward = ray.direction.clone();
+    const grouped = new Map<Enemy, { point: THREE.Vector3; count: number; crit: boolean }>();
+    for (let i = 0; i < (this.shotgun ? 7 : 1); i++) {
+      if (i > 0) {
+        const angle = (i - 1) * Math.PI / 3;
+        ray.direction.set(Math.cos(angle), Math.sin(angle), 0)
+          .applyQuaternion(this.camera.quaternion).multiplyScalar(Math.tan(THREE.MathUtils.degToRad(4)))
+          .add(forward).normalize();
+        this.hits.length = 0;
+        this.raycaster.intersectObjects(targets, false, this.hits);
+      }
+      // 穿透按每条射线独立计数，只有中心直击可暴击。
+      const seen = new Set<Enemy>();
+      for (const hit of this.hits) {
+        const enemy = enemyManager.getEnemyById(hit.object.userData.enemyId);
+        if (!enemy || seen.has(enemy)) continue;
+        const collider = hit.object.matrixWorld;
+        const crit = i === 0 && !assisted && !seen.size &&
+          ray.distanceToPoint(this.projVec.setFromMatrixPosition(collider)) < collider.getMaxScaleOnAxis() * 0.45;
+        const group = grouped.get(enemy);
+        if (group) group.count++;
+        else grouped.set(enemy, { point: hit.point, count: 1, crit });
+        seen.add(enemy);
+        if (seen.size >= 1 + levels.pierce) break;
       }
     }
+    ray.direction.copy(forward);
+    const firstHit = grouped.values().next().value;
+    if (!firstHit) return { muzzlePos, impacts, missPoint: ray.at(32, new THREE.Vector3()) };
 
-    // Missed shot: beam goes 32m forward along center ray
-    this.targetWorld.copy(this.raycaster.ray.origin).addScaledVector(this.rayDir, 32);
+    // 同目标合并伤害后再破盾、冰冻与计分，分裂和闪电每枪只触发一次。
+    const base = 24 * (1 + 0.3 * levels.power);
+    const struck = new Set(grouped.keys());
+    for (const [enemy, { point, count, crit }] of grouped) {
+      const multiplier = crit ? (enemy.weak ? 2.5 : 1.45) : 1;
+      const damage = Math.round(base * (this.shotgun ? 0.65 : 1) * (count - 1 + multiplier) + Math.random() * 4 - 2);
+      impacts.push(this.hit(enemy, muzzlePos, point, damage, crit, levels.frost > 0));
+    }
+
+    // 分裂弹先寻找准星周围 25° 内的目标，闪电再从主命中点逐跳寻找最近目标。
+    // 同一发的所有分支共享命中记录，避免破盾后同一发再次伤害本体。
+    if (levels.split || levels.chain) {
+      const candidates = enemyManager.getEnemies().filter(e => e.targetable && !struck.has(e));
+      if (levels.split) {
+        const angle = (e: Enemy) => e.root.position.angleTo(this.raycaster.ray.direction);
+        const nearby = candidates.filter(e => angle(e) <= THREE.MathUtils.degToRad(25));
+        nearby.sort((a, b) => angle(a) - angle(b));
+        for (const enemy of nearby.slice(0, 2)) {
+          const point = enemy.root.position.clone();
+          impacts.push(this.hit(enemy, muzzlePos, point, Math.round(base / 2), false, levels.frost > 0));
+          struck.add(enemy);
+        }
+      }
+      if (levels.chain) {
+        let from = firstHit.point;
+        for (let jump = 0; jump < 2; jump++) {
+          let nearest: Enemy | undefined;
+          let range = 10;
+          for (const enemy of candidates) {
+            if (struck.has(enemy)) continue;
+            const distance = enemy.root.position.distanceTo(from);
+            if (distance > range) continue;
+            nearest = enemy;
+            range = distance;
+          }
+          if (!nearest) break;
+          const point = nearest.root.position.clone();
+          impacts.push(this.hit(nearest, from, point, 18));
+          struck.add(nearest);
+          from = point;
+        }
+      }
+    }
+    return { muzzlePos, impacts };
+  }
+
+  /** 脉冲覆盖当前画面内的目标中心，排除背后、出场中及尚未解锁的领主主体。 */
+  public pulse(enemies: readonly Enemy[]): Impact[] {
+    this.camera.updateMatrixWorld(true);
+    const impacts: Impact[] = [];
+    for (const enemy of enemies) {
+      if (!enemy.targetable) continue;
+      const point = enemy.root.position.clone();
+      const ndc = this.projVec.copy(point).project(this.camera);
+      if (Math.abs(ndc.x) > 1 || Math.abs(ndc.y) > 1 || Math.abs(ndc.z) > 1) continue;
+      impacts.push(this.hit(enemy, this.camera.position, point, 80));
+    }
+    return impacts;
+  }
+
+  /** 所有伤害遵守护盾吸收规则，飘字使用击退前的世界坐标。 */
+  private hit(
+    enemy: Enemy, origin: THREE.Vector3, point: THREE.Vector3,
+    amount: number, isCrit = false, frost = false
+  ): Impact {
+    const shield = enemy.shield;
+    const damage = shield > 0 ? Math.min(shield, amount) : amount;
+    // 主弹和穿透沿实际射线击退，分裂弹及脉冲沿玩家到目标的方向推开。
+    const direction = this.targetWorld.copy(point).normalize();
+    const isKill = enemy.takeDamage(damage, direction);
+    if (frost && !isKill) enemy.frozenFor = 0.6;
+    const screen = this.projVec.copy(point).project(this.camera);
     return {
-      fired: true,
-      emptyClick: false,
-      hit: false,
-      isKill: false,
-      isCrit: false,
-      damage: 0,
-      muzzlePos: this.muzzleWorld.clone(),
-      targetPos: this.targetWorld.clone(),
-      screenX: 50,
-      screenY: 50,
+      enemy, origin, point, isCrit, isKill, damage,
+      shieldHit: shield > 0 ? (enemy.shield > 0 ? 'absorb' : 'break') : undefined,
+      visible: Math.abs(screen.z) <= 1 && Math.abs(screen.x) <= 1 && Math.abs(screen.y) <= 1,
+      screenX: (screen.x * 0.5 + 0.5) * 100,
+      screenY: (-screen.y * 0.5 + 0.5) * 100,
     };
   }
 }

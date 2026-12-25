@@ -1,5 +1,6 @@
 import React from 'react';
 import { useGameStore } from '../state/GameState';
+import { Loadout } from './UpgradeModal';
 
 interface PauseModalProps {
   onResume: () => void;
@@ -14,14 +15,30 @@ export const PauseModal: React.FC<PauseModalProps> = ({
   onRestart,
   onReturnHome,
 }) => {
+  const aimAssist = useGameStore((s) => s.aimAssist);
+  const autoFire = useGameStore((s) => s.autoFire);
+  const setAimAssist = useGameStore((s) => s.setAimAssist);
+  const setAutoFire = useGameStore((s) => s.setAutoFire);
   const showDebugPanel = useGameStore((s) => s.showDebugPanel);
   const setShowDebugPanel = useGameStore((s) => s.setShowDebugPanel);
 
   return (
     <div className="modal-backdrop">
-      <div className="modal-card">
+      <div className="modal-card pause-card">
         <div className="modal-tag">TACTICAL PAUSE</div>
         <h2 className="modal-title">战斗已暂停</h2>
+        <Loadout />
+        {/* 两个选项独立生效，自动射击不触发擦边修正。 */}
+        <div className="shooting-options">
+          <label>
+            <span>辅助瞄准<small>手动射击时修正擦边弹</small></span>
+            <input type="checkbox" checked={aimAssist} onChange={(e) => setAimAssist(e.target.checked)} />
+          </label>
+          <label>
+            <span>自动射击<small>准星对准敌人时自动开火</small></span>
+            <input type="checkbox" checked={autoFire} onChange={(e) => setAutoFire(e.target.checked)} />
+          </label>
+        </div>
         <div className="modal-actions">
           <button type="button" className="btn-primary" onClick={onResume}>
             继续战斗

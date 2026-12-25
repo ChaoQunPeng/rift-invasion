@@ -1,3 +1,5 @@
+import { CLASSIC_DURATION, type BossStatus } from '../engine/Waves';
+import { emptyLevels, type Upgrade } from '../engine/Progression';
 import { create } from 'zustand';
 import type {
   ControlMode,
@@ -15,12 +17,71 @@ export const GAME_DURATION = 60;
 export const MAX_HEALTH = 100;
 export const MAGAZINE_SIZE = 30;
 
-interface GameStore {
+export type MatchMode = 'survival' | 'classic' | 'training' | 'endless';
+
+export type Weapon = 'rifle' | 'shotgun';
+export const magazines = { rifle: MAGAZINE_SIZE, shotgun: 6 };
+export const bestiary = {
+  eye: '浮空眼 · 瞄准中心暴击', bug: '异虫 · 优先拦截近身突袭',
+  crystal: '晶体 · 先击破护盾', elite: '精英 · 留意连续攻击',
+  core: '领主核心 · 两侧都要击破', lord: '裂隙领主 · 双核破坏后攻击主体',
+};
+export type Species = keyof typeof bestiary;
+
+/** 无尽模式从零正计时，每 20 秒进入下一波。 */
+export function endlessWave(seconds: number) {
+  return 1 + Math.floor(seconds / 20);
+}
+
+export function matchDuration({ mode }: Pick<GameStore, 'mode'>) {
+  return mode === 'endless' ? 0 : mode === 'classic' ? CLASSIC_DURATION : GAME_DURATION;
+}
+
+// 只持久化玩家主动选择的偏好和长期进度，战斗对象与权限留在内存。
+const defaults = {
+  mode: 'survival' as MatchMode,
+  weapon: 'rifle' as Weapon,
+  controlMode: 'ar' as ControlMode,
+  useCameraInDesktop: false,
+  damageVibration: false,
+  killVibration: false,
+  refraction: false,
+  detailedBug: false,
+  aimAssist: false,
+  autoFire: false,
+  records: { survival: 0, classic: 0, training: 0, endless: 0 },
+  longest: 0,
+  discovered: [] as Species[],
+  gold: false,
+  violet: false,
+};
+const saveKey = 'rift-invasion.v1';
+const profile: typeof defaults = { ...defaults, ...JSON.parse(localStorage.getItem(saveKey) ?? '{}') };
+
+// 强化、护盾和战绩只属于当前对局。选择时创建新层数对象，不修改初始值。
+const initialCombat = {
+  levels: emptyLevels,
+  choices: [] as Upgrade[],
+  shieldActive: false,
+  pulseCharge: 0,
+  pulseAt: 0,
+  combo: 0,
+  comboRemaining: 0,
+  bestCombo: 0,
+  crits: 0,
+  score: 0,
+  kills: 0,
+  shotsFired: 0,
+  shotsHit: 0,
+};
+
+interface GameStore extends Readonly<typeof initialCombat>, Readonly<typeof defaults> {
+  bugModel: string;
+  boss: BossStatus | null;
   phase: GamePhase;
-  controlMode: ControlMode;
-  useCameraInDesktop: boolean;
   showDebugPanel: boolean;
-  debugTargetMode: boolean;
+  debugNoReload: boolean;
+
 
   // Permissions & errors
   cameraPermission: PermissionStatus;
@@ -37,14 +98,10 @@ interface GameStore {
   maxAmmo: number;
   isReloading: boolean;
   reloadProgress: number;
-  score: number;
-  kills: number;
-  shotsFired: number;
-  shotsHit: number;
 
   // Visual feedback
   hitMarkerAt: number;
-  hitMarkerKill: boolean;
+  hitMarker: 'hit' | 'crit' | 'kill';
   damageFlashAt: number;
   recalibratedAt: number;
   damageNumbers: DamageNumberItem[];
@@ -61,23 +118,22 @@ interface GameStore {
   setControlMode: (mode: ControlMode) => void;
   setUseCameraInDesktop: (useCamera: boolean) => void;
   setShowDebugPanel: (show: boolean) => void;
-  setDebugTargetMode: (enabled: boolean) => void;
+  setAimAssist: (enabled: boolean) => void;
+  setAutoFire: (enabled: boolean) => void;
+  setDebugNoReload: (enabled: boolean) => void;
   setCameraStatus: (status: PermissionStatus, active: boolean, error?: string | null) => void;
   setOrientationStatus: (status: PermissionStatus, error?: string | null) => void;
 
   resetMatch: () => void;
   updateHudMetrics: (partial: {
+    boss?: BossStatus;
     health?: number;
     timeRemaining?: number;
     ammo?: number;
     isReloading?: boolean;
     reloadProgress?: number;
-    score?: number;
-    kills?: number;
-    shotsFired?: number;
-    shotsHit?: number;
   }) => void;
-  triggerHitMarker: (isKill: boolean) => void;
+  triggerHitMarker: (isKill: boolean, isCrit: boolean) => void;
   triggerDamageFlash: () => void;
   triggerRecalibrated: () => void;
   pushDamageNumber: (item: Omit<DamageNumberItem, 'id' | 'createdAt'>) => void;
@@ -107,11 +163,12 @@ const defaultTelemetry: DebugTelemetry = {
 };
 
 export const useGameStore = create<GameStore>((set, get) => ({
+  ...profile,
+  bugModel: '程序化躯干',
+  boss: null,
   phase: 'home',
-  controlMode: 'ar',
-  useCameraInDesktop: false,
   showDebugPanel: false,
-  debugTargetMode: false,
+  debugNoReload: false,
 
   cameraPermission: 'prompt',
   orientationPermission: 'prompt',
@@ -126,13 +183,10 @@ export const useGameStore = create<GameStore>((set, get) => ({
   maxAmmo: MAGAZINE_SIZE,
   isReloading: false,
   reloadProgress: 0,
-  score: 0,
-  kills: 0,
-  shotsFired: 0,
-  shotsHit: 0,
+  ...initialCombat,
 
   hitMarkerAt: 0,
-  hitMarkerKill: false,
+  hitMarker: 'hit',
   damageFlashAt: 0,
   recalibratedAt: 0,
   damageNumbers: [],
@@ -146,7 +200,9 @@ export const useGameStore = create<GameStore>((set, get) => ({
   setControlMode: (controlMode) => set({ controlMode }),
   setUseCameraInDesktop: (useCameraInDesktop) => set({ useCameraInDesktop }),
   setShowDebugPanel: (showDebugPanel) => set({ showDebugPanel }),
-  setDebugTargetMode: (debugTargetMode) => set({ debugTargetMode }),
+  setAimAssist: (aimAssist) => set({ aimAssist }),
+  setAutoFire: (autoFire) => set({ autoFire }),
+  setDebugNoReload: (debugNoReload) => set({ debugNoReload }),
 
   setCameraStatus: (cameraPermission, cameraActive, error = null) =>
     set({ cameraPermission, cameraActive, cameraError: error }),
@@ -158,18 +214,17 @@ export const useGameStore = create<GameStore>((set, get) => ({
     set({
       health: MAX_HEALTH,
       maxHealth: MAX_HEALTH,
-      timeRemaining: GAME_DURATION,
-      ammo: MAGAZINE_SIZE,
-      maxAmmo: MAGAZINE_SIZE,
+      timeRemaining: matchDuration(get()),
+      boss: null,
+      ammo: magazines[get().weapon],
+      maxAmmo: magazines[get().weapon],
       isReloading: false,
       reloadProgress: 0,
-      score: 0,
-      kills: 0,
-      shotsFired: 0,
-      shotsHit: 0,
+      ...initialCombat,
       hitMarkerAt: 0,
-      hitMarkerKill: false,
+      hitMarker: 'hit',
       damageFlashAt: 0,
+      recalibratedAt: 0,
       damageNumbers: [],
       radarBlips: [],
       edgeIndicators: [],
@@ -177,8 +232,9 @@ export const useGameStore = create<GameStore>((set, get) => ({
 
   updateHudMetrics: (partial) => set(partial),
 
-  triggerHitMarker: (isKill) =>
-    set({ hitMarkerAt: performance.now(), hitMarkerKill: isKill }),
+  // 暴击击杀时保留红色击杀标记，金色飘字仍显示暴击。
+  triggerHitMarker: (isKill, isCrit) =>
+    set({ hitMarkerAt: performance.now(), hitMarker: isKill ? 'kill' : isCrit ? 'crit' : 'hit' }),
 
   triggerDamageFlash: () => set({ damageFlashAt: performance.now() }),
 
@@ -211,11 +267,32 @@ export const useGameStore = create<GameStore>((set, get) => ({
   getFinalStats: () => {
     const s = get();
     return {
-      survivalTime: Math.max(0, Math.min(GAME_DURATION, GAME_DURATION - s.timeRemaining)),
+      survivalTime: s.mode === 'endless' ? s.timeRemaining : Math.max(0, Math.min(matchDuration(s), matchDuration(s) - s.timeRemaining)),
       kills: s.kills,
       shotsFired: s.shotsFired,
       shotsHit: s.shotsHit,
+      crits: s.crits,
+      bestCombo: s.bestCombo,
       score: s.score,
     };
   },
 }));
+
+// HUD 每帧更新，只有存档字段发生变化才写入浏览器。
+const keys = Object.keys(defaults) as (keyof typeof defaults)[];
+useGameStore.subscribe((state, previous) => {
+  if (keys.some(key => state[key] !== previous[key])) {
+    localStorage.setItem(saveKey, JSON.stringify(Object.fromEntries(keys.map(key => [key, state[key]]))));
+  }
+});
+
+/** 首次击杀和首次击败领主分别永久解锁金色、紫色枪身。 */
+export function discover(species: Species) {
+  const state = useGameStore.getState();
+  if (state.discovered.includes(species)) return;
+  useGameStore.setState({
+    discovered: [...state.discovered, species],
+    gold: true,
+    violet: state.violet || species === 'lord',
+  });
+}

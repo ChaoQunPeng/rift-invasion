@@ -4,6 +4,7 @@ import { HomeScreen } from './components/HomeScreen';
 import { HUD } from './components/HUD';
 import { PauseModal } from './components/PauseModal';
 import { ResultScreen } from './components/ResultScreen';
+import { UpgradeModal } from './components/UpgradeModal';
 import { GameEngine } from './engine/GameEngine';
 import { useGameStore } from './state/GameState';
 import type { ControlMode } from './types/game';
@@ -41,7 +42,16 @@ export const App: React.FC = () => {
       if (!engine) return;
       const currentPhase = useGameStore.getState().phase;
 
-      if (e.key === 'r' || e.key === 'R') {
+      // 选卡时仅接受数字快捷键，阻止长按键跨阶段触发操作。
+      if (currentPhase === 'upgrading') {
+        if (!e.repeat && /^[123]$/.test(e.key)) {
+          engine.chooseUpgrade(useGameStore.getState().choices[Number(e.key) - 1]);
+        }
+        return;
+      }
+      if (e.code === 'KeyQ' && !e.repeat) {
+        engine.releasePulse();
+      } else if (e.key === 'r' || e.key === 'R') {
         if (currentPhase === 'playing') engine.triggerReload();
       } else if (e.key === 'Escape') {
         if (currentPhase === 'playing') engine.pause();
@@ -59,8 +69,9 @@ export const App: React.FC = () => {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [setShowDebugPanel]);
 
-  const handleStart = (mode: ControlMode, useCameraInDesktop: boolean) => {
-    engineRef.current?.requestPermissionsAndStart(mode, useCameraInDesktop);
+  /** 首页在权限与模型准备完成前保持加载状态。 */
+  const handleStart = async (mode: ControlMode, useCameraInDesktop: boolean) => {
+    await engineRef.current?.requestPermissionsAndStart(mode, useCameraInDesktop);
   };
 
   const handleCanvasClick = () => {
@@ -97,10 +108,15 @@ export const App: React.FC = () => {
             onFireStart={() => engineRef.current?.setTriggerHeld(true)}
             onFireEnd={() => engineRef.current?.setTriggerHeld(false)}
             onReload={() => engineRef.current?.triggerReload()}
+            onPulse={() => engineRef.current?.releasePulse()}
             onPause={() => engineRef.current?.pause()}
             onRecalibrate={() => engineRef.current?.recalibrate()}
             onToggleDebug={() => setShowDebugPanel(!showDebugPanel)}
           />
+        )}
+
+        {phase === 'upgrading' && (
+          <UpgradeModal onChoose={key => engineRef.current?.chooseUpgrade(key)} />
         )}
 
         {phase === 'paused' && (
@@ -120,12 +136,12 @@ export const App: React.FC = () => {
           />
         )}
 
-        {showDebugPanel && phase !== 'home' && (
+        {showDebugPanel && phase !== 'home' && phase !== 'upgrading' && (
           <DebugPanel
             onClose={() => setShowDebugPanel(false)}
             onChangeMode={(mode) => engineRef.current?.setControlModeLive(mode)}
             onToggleCamera={(enable) => engineRef.current?.toggleDesktopCamera(enable)}
-            onToggleTargetMode={(enable) => engineRef.current?.setDebugTargetMode(enable)}
+            onToggleNoReload={(enable) => engineRef.current?.setDebugNoReload(enable)}
             onRecalibrate={() => engineRef.current?.recalibrate()}
           />
         )}

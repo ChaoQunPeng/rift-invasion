@@ -1,3 +1,4 @@
+import { Rift } from './Rift';
 import * as THREE from 'three';
 import type { QualityLevel } from '../types/game';
 
@@ -13,15 +14,6 @@ interface ActiveParticleBurst {
 interface ActiveBeam {
   mesh: THREE.Mesh;
   material: THREE.MeshBasicMaterial;
-  age: number;
-  lifetime: number;
-}
-
-interface ActiveRift {
-  group: THREE.Group;
-  outerRing: THREE.Mesh;
-  innerDisc: THREE.Mesh;
-  materials: THREE.MeshBasicMaterial[];
   age: number;
   lifetime: number;
 }
@@ -42,13 +34,11 @@ export class ParticleSystem {
   private readonly scene: THREE.Scene;
   private readonly bursts: ActiveParticleBurst[] = [];
   private readonly beams: ActiveBeam[] = [];
-  private readonly rifts: ActiveRift[] = [];
+  private readonly rifts: Rift[] = [];
   private readonly shockwaves: ActiveShockwave[] = [];
 
   // Shared geometries
   private readonly beamGeo = new THREE.CylinderGeometry(0.024, 0.045, 1, 6, 1, true);
-  private readonly riftRingGeo = new THREE.TorusGeometry(1.15, 0.08, 10, 32);
-  private readonly riftDiscGeo = new THREE.CircleGeometry(1.1, 24);
   private readonly shockwaveGeo = new THREE.RingGeometry(0.65, 1.0, 28);
 
   private readonly upVec = new THREE.Vector3(0, 1, 0);
@@ -65,43 +55,29 @@ export class ParticleSystem {
     this.quality = quality;
   }
 
-  public spawnRift(position: THREE.Vector3): void {
-    const group = new THREE.Group();
-    group.position.copy(position);
-    group.lookAt(0, 0, 0);
+  /** 裂隙只有一层着色器，附加的能量碎屑复用现有粒子预算。 */
+  public spawnRift(position: THREE.Vector3, giant = false): void {
+    const rift = new Rift(position, giant);
+    this.scene.add(rift.mesh);
+    this.rifts.push(rift);
+  }
 
-    const ringMat = new THREE.MeshBasicMaterial({
-      color: 0xa855f7,
-      transparent: true,
-      opacity: 0.9,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    const outerRing = new THREE.Mesh(this.riftRingGeo, ringMat);
-    group.add(outerRing);
+  /** 清场后旧裂隙不能继续出现在补给与预警阶段。 */
+  public clearRifts(): void {
+    for (const rift of this.rifts) rift.dispose();
+    this.rifts.length = 0;
+  }
 
-    const discMat = new THREE.MeshBasicMaterial({
-      color: 0x38e8ff,
-      transparent: true,
-      opacity: 0.42,
-      side: THREE.DoubleSide,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    const innerDisc = new THREE.Mesh(this.riftDiscGeo, discMat);
-    group.add(innerDisc);
-
-    group.scale.setScalar(0.05);
-    this.scene.add(group);
-
-    this.rifts.push({
-      group,
-      outerRing,
-      innerDisc,
-      materials: [ringMat, discMat],
-      age: 0,
-      lifetime: 1.15,
-    });
+  /** 转屏或暂停时继续更新视频裁剪，传入零步长冻结裂隙生命周期。 */
+  public updateRifts(dt: number, texture: THREE.VideoTexture | null): void {
+    for (let i = this.rifts.length - 1; i >= 0; i--) {
+      const rift = this.rifts[i];
+      if (rift.update(dt, this.quality === 'low', texture)) {
+        this.spawnHitSparks(rift.mesh.position, 0xb67dff);
+        rift.dispose();
+        this.rifts.splice(i, 1);
+      }
+    }
   }
 
   public spawnBeam(start: THREE.Vector3, end: THREE.Vector3, isHit: boolean): void {
@@ -218,27 +194,7 @@ export class ParticleSystem {
       beam.mesh.scale.z = remain;
     }
 
-    // 3. Update rifts
-    for (let i = this.rifts.length - 1; i >= 0; i--) {
-      const rift = this.rifts[i];
-      rift.age += dt;
-      if (rift.age >= rift.lifetime) {
-        this.scene.remove(rift.group);
-        rift.materials.forEach((m) => m.dispose());
-        this.rifts.splice(i, 1);
-        continue;
-      }
-      const p = rift.age / rift.lifetime;
-      // Open fast, then collapse smoothly
-      const scale = p < 0.35 ? p / 0.35 : 1 - (p - 0.35) / 0.65;
-      rift.group.scale.setScalar(Math.max(0.01, scale * 1.15));
-      rift.outerRing.rotation.z += dt * 4.5;
-      rift.innerDisc.rotation.z -= dt * 3;
-      rift.materials[0].opacity = Math.max(0, scale * 0.9);
-      rift.materials[1].opacity = Math.max(0, scale * 0.45);
-    }
-
-    // 4. Update shockwaves
+    // 3. Update shockwaves
     for (let i = this.shockwaves.length - 1; i >= 0; i--) {
       const sw = this.shockwaves[i];
       sw.age += dt;
@@ -269,11 +225,7 @@ export class ParticleSystem {
     }
     this.beams.length = 0;
 
-    for (const rift of this.rifts) {
-      this.scene.remove(rift.group);
-      rift.materials.forEach((m) => m.dispose());
-    }
-    this.rifts.length = 0;
+    this.clearRifts();
 
     for (const sw of this.shockwaves) {
       this.scene.remove(sw.mesh);
@@ -285,8 +237,6 @@ export class ParticleSystem {
   public dispose(): void {
     this.clear();
     this.beamGeo.dispose();
-    this.riftRingGeo.dispose();
-    this.riftDiscGeo.dispose();
     this.shockwaveGeo.dispose();
   }
 

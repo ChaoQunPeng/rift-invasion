@@ -1,3 +1,4 @@
+import { VideoTexture } from 'three';
 import type { PermissionStatus } from '../types/game';
 
 export interface CameraStartResult {
@@ -16,7 +17,53 @@ export class CameraBackground {
   private stream: MediaStream | null = null;
   private active = false;
 
+  private texture: VideoTexture | null = null;
+  private readonly sample = this.createLightSampler();
+  private sampleIn = 0;
+  private light = 1.1;
+
+  /** 只读回 64 个像素，避免为环境光采样分配全尺寸画布。 */
+  private createLightSampler() {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 8;
+    return canvas.getContext('2d', { willReadFrequently: true })!;
+  }
+
+  /** 每秒四次缩采样，仅在本地计算平均亮度，不存储视频帧。 */
+  lighting(dt: number) {
+    const video = this.videoElement;
+    if (!this.active || !video || video.readyState < 2) return 1.1;
+    this.sampleIn -= dt;
+    if (this.sampleIn <= 0) {
+      this.sampleIn = .25;
+      // 仅统计居中裁切后实际可见的区域，避免横向画面两侧的窗户干扰竖屏亮度。
+      const scale = Math.max(video.clientWidth / video.videoWidth, video.clientHeight / video.videoHeight);
+      const width = video.clientWidth / scale;
+      const height = video.clientHeight / scale;
+      this.sample.drawImage(video, (video.videoWidth - width) / 2, (video.videoHeight - height) / 2,
+        width, height, 0, 0, 8, 8);
+      const pixels = this.sample.getImageData(0, 0, 8, 8).data;
+      let sum = 0;
+      for (let i = 0; i < pixels.length; i += 4) {
+        sum += pixels[i] * .21 + pixels[i + 1] * .72 + pixels[i + 2] * .07;
+      }
+      this.light = .85 + sum / (64 * 255) * 1.65;
+    }
+    return this.light;
+  }
+
+  /** 只有折射实验需要上传视频纹理，等待首帧解码后创建。 */
+  riftTexture() {
+    const video = this.videoElement;
+    if (!this.active || !video || video.readyState < 2) return null;
+    return this.texture ??= new VideoTexture(video);
+  }
+
   public attachVideoElement(video: HTMLVideoElement | null): void {
+    if (video !== this.videoElement) {
+      this.texture?.dispose();
+      this.texture = null;
+    }
     this.videoElement = video;
     if (video && this.stream) {
       this.bindStreamToVideo(video, this.stream);
@@ -108,6 +155,9 @@ export class CameraBackground {
   }
 
   public stop(): void {
+    this.texture?.dispose();
+    this.texture = null;
+    this.sampleIn = 0;
     if (this.stream) {
       for (const track of this.stream.getTracks()) {
         track.stop();

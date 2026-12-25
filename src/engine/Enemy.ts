@@ -1,3 +1,5 @@
+import { WARNING_DURATION } from './Waves';
+import { bugArmor } from './BugArmor';
 import * as THREE from 'three';
 import type { EnemyBehaviorState, EnemyType } from '../types/game';
 
@@ -126,15 +128,25 @@ export class Enemy {
   private readonly visualGroup: THREE.Group;
   private readonly flashMaterials: THREE.MeshStandardMaterial[] = [];
   private readonly originalEmissives: THREE.Color[] = [];
+  private readonly originalIntensities: number[] = [];
   private readonly animatedParts: THREE.Object3D[] = [];
   private readonly ownedMaterials: THREE.Material[] = [];
 
   private age = 0;
-  private spawnDuration = 0.55;
+  private spawnDuration = 1.15;
+  private attackTimer = 1.2;
+  public frozenFor = 0;
+  public shield = 0;
+  private followUp = false;
+  private readonly modelScale: number;
+  private readonly signal: THREE.Mesh<THREE.TorusGeometry, THREE.MeshBasicMaterial>;
+  public lordAttackIn = Infinity;
+  public locked = false;
+  public exposed = false;
   private deathTimer = 0;
   private deathDuration = 0.42;
   private hitFlashTimer = 0;
-  private attackTimer = 0;
+
   private strafePhase: number;
   private bobPhase: number;
 
@@ -147,11 +159,25 @@ export class Enemy {
     type: EnemyType,
     spawnPosition: THREE.Vector3,
     speedMultiplier = 1,
-    isStaticTarget = false
+    isStaticTarget = false,
+    public readonly role: 'normal' | 'elite' | 'core' | 'lord' = 'normal'
   ) {
     this.id = `enemy-${enemySeq++}`;
     this.type = type;
-    this.config = ENEMY_CONFIGS[type];
+    const base = ENEMY_CONFIGS[type];
+    this.config = base;
+    this.modelScale = role === 'lord' ? 2.25 : 1;
+    // 巨型裂隙与两侧核心共享同一段预警时间。
+    if (role === 'lord' || role === 'core') this.spawnDuration = WARNING_DURATION;
+    else if (isStaticTarget) this.spawnDuration = 0.55;
+
+    if (role === 'elite') {
+      this.config = { ...base, maxHealth: base.maxHealth * 2, scoreValue: base.scoreValue * 2 };
+    } else if (role === 'lord') {
+      this.config = { ...base, name: '裂隙领主', maxHealth: 850 };
+    } else if (role === 'core') {
+      this.config = { ...base, name: '领主核心', maxHealth: 120 };
+    }
     this.maxHealth = this.config.maxHealth;
     this.health = this.maxHealth;
     this.speed = this.config.speed * speedMultiplier;
@@ -178,7 +204,29 @@ export class Enemy {
     this.hitCollider.userData.enemyId = this.id;
     this.root.add(this.hitCollider);
 
-    // Tag all meshes with enemyId for raycast lookup
+    // 蓝色球壳独立吸收伤害，破盾一击不会穿透至核心。
+    if (type === 'crystal' && !isStaticTarget) {
+      this.shield = 55;
+      const armor = new THREE.MeshBasicMaterial({ color: 0x38e8ff, transparent: true, opacity: .46, wireframe: true });
+      this.ownedMaterials.push(armor);
+      const shell = new THREE.Mesh(getSharedGeos().hitSphere, armor);
+      shell.scale.setScalar(this.config.hitRadius);
+      shell.name = 'shield';
+      this.visualGroup.add(shell);
+    }
+    const marker = new THREE.MeshBasicMaterial({color: 0xff5030});
+    this.ownedMaterials.push(marker);
+    this.signal = new THREE.Mesh(getSharedGeos().eyeHalo, marker);
+    this.signal.visible = false;
+    this.root.add(this.signal);
+    if (role === 'elite') {
+      const gold = new THREE.MeshBasicMaterial({color: 0xffcb42});
+      this.ownedMaterials.push(gold);
+      const badge = new THREE.Mesh(getSharedGeos().crystalRing, gold);
+      badge.scale.setScalar(1.3);
+      this.root.add(badge);
+    }
+    // 子模型沿用同一个怪物编号，射线只检测专用碰撞体。
     this.root.traverse((child) => {
       child.userData.enemyId = this.id;
     });
@@ -190,12 +238,45 @@ export class Enemy {
     return this.state === 'spawning' || this.state === 'approaching' || this.state === 'attacking';
   }
 
+  /** 蓄力魔眼与末阶段领主中心弱点承受额外伤害。 */
+  get weak(): boolean {
+    return this.exposed || (this.type === 'eye' && this.state === 'attacking' && this.attackTimer <= 1);
+  }
+
+  /** 出场中的目标仅参与雷达提示。 */
+  get targetable(): boolean {
+    return this.isAlive() && this.state !== 'spawning' && !this.locked;
+  }
+
+  /** 估算接近和攻击冷却的剩余时间，供屏外预警排序。固定靶不会攻击。 */
+  public secondsToAttack(distance: number): number {
+    if (this.role === 'lord') return this.frozenFor + this.lordAttackIn;
+    if (this.isStaticTarget) return Infinity;
+    const approach = this.state === 'attacking' && this.type === 'bug'
+      ? 0 : Math.max(0, distance - this.attackDistance) / this.speed;
+    return this.frozenFor + Math.max(0, this.spawnDuration - this.age) + approach + this.attackTimer;
+  }
+
+  /** 异虫在较远处停顿蓄势，最后四分之一秒突进。 */
+  private get attackDistance() {
+    return this.type === 'bug' ? 6 : this.config.attackRange;
+  }
+
+  /** 分别结算护盾和本体伤害。 */
   public takeDamage(amount: number, hitDirection: THREE.Vector3): boolean {
-    if (!this.isAlive()) return false;
+    if (!this.targetable) return false;
+    // 护盾和本体共用短促闪白，护盾承伤时不击退怪物。
+    this.hitFlashTimer = 0.085;
+    this.setHitFlash(true);
+    if (this.shield > 0) {
+      this.shield = Math.max(0, this.shield - amount);
+      this.visualGroup.getObjectByName('shield')!.visible = this.shield > 0;
+      return false;
+    }
 
     this.health = Math.max(0, this.health - amount);
-    this.hitFlashTimer = 0.13;
-    this.setHitFlash(true);
+    // 额外的后仰只作用在可见模型，不旋转碰撞体或改变原本的击退距离。
+    this.visualGroup.rotation.x = -0.22;
 
     // Slight knockback impulse away from shot
     if (!this.isStaticTarget) {
@@ -217,6 +298,7 @@ export class Enemy {
   public update(dt: number): number {
     this.age += dt;
     let damageDealt = 0;
+    this.visualGroup.rotation.x *= Math.exp(-18 * dt);
 
     // Hit flash recovery
     if (this.hitFlashTimer > 0) {
@@ -228,11 +310,15 @@ export class Enemy {
 
     if (this.state === 'spawning') {
       const p = Math.min(1, this.age / this.spawnDuration);
-      const eased = 1 - Math.pow(1 - p, 3);
-      this.root.scale.setScalar(Math.max(0.01, eased));
+      // 巨型裂隙先预警，再用最后一秒显现模型。普通怪等裂纹展开再出门。
+      const emergeAt = this.role === 'lord' || this.role === 'core'
+        ? 1 - 1 / WARNING_DURATION : this.isStaticTarget ? 0 : 0.35;
+      const eased = THREE.MathUtils.smoothstep(p, emergeAt, 1);
+      this.visualGroup.position.z = (eased - 1) * .8;
+      this.root.visible = eased > 0;
+      this.root.scale.setScalar(eased * this.modelScale);
       this.root.lookAt(0, 0, 0);
       if (p >= 1) {
-        this.root.scale.setScalar(1);
         this.state = 'approaching';
       }
       this.animateModel(dt);
@@ -254,13 +340,23 @@ export class Enemy {
 
     if (this.state === 'dead') return 0;
 
+    // 冰冻暂停移动和攻击，仍可受击、破盾和死亡。冰蓝色圆环标记冻结状态。
+    if (this.frozenFor > 0) {
+      this.frozenFor = Math.max(0, this.frozenFor - dt);
+      this.signal.visible = true;
+      this.signal.material.color.setHex(0x9ceaff);
+      this.signal.position.z = this.config.hitRadius * 0.85;
+      this.signal.scale.setScalar(1.1);
+      return 0;
+    }
+
     // Face player at world origin (0, 0, 0)
     this.root.lookAt(0, 0, 0);
 
     if (!this.isStaticTarget) {
       const dist = this.root.position.length();
 
-      if (dist > this.config.attackRange) {
+      if (dist > this.attackDistance && !(this.type === 'bug' && this.state === 'attacking')) {
         this.state = 'approaching';
         this.toOrigin.copy(this.root.position).multiplyScalar(-1 / Math.max(dist, 0.001));
         this.root.position.addScaledVector(this.toOrigin, this.speed * dt);
@@ -278,14 +374,26 @@ export class Enemy {
       } else {
         this.state = 'attacking';
         this.attackTimer -= dt;
+        if (this.type === 'bug' && this.attackTimer < .25) {
+          this.root.position.setLength(Math.max(this.config.attackRange, dist - dt * 16));
+        }
         if (this.attackTimer <= 0) {
-          this.attackTimer = this.config.attackCooldown;
+          // 金环精英分两次攻击，第二次前保留 0.9 秒反击窗口。
+          this.followUp = this.role === 'elite' && !this.followUp;
+          this.attackTimer = this.followUp ? 0.9 : this.config.attackCooldown;
           damageDealt = this.config.attackDamage;
           // Lunge slightly on attack
           this.visualGroup.position.z = 0.45;
         }
       }
     }
+
+    // 收紧的红环预告攻击，黄色内圈标明可暴击的蓄力弱点。
+    this.signal.visible = this.locked || this.weak || (this.state === 'attacking' && this.attackTimer <= 1);
+    this.signal.material.color.setHex(this.locked ? 0x38e8ff : this.weak ? 0xffcf43 : 0xff3820);
+    this.signal.position.z = this.config.hitRadius * .85;
+    const radius = this.weak ? 0.5 : this.locked ? 1.15 : 0.75 + this.attackTimer;
+    this.signal.scale.setScalar(this.followUp ? radius * (1 + 0.12 * Math.sin(this.age * 32)) : radius);
 
     // Recover attack lunge
     this.visualGroup.position.z = THREE.MathUtils.lerp(this.visualGroup.position.z, 0, dt * 8);
@@ -301,6 +409,7 @@ export class Enemy {
     this.ownedMaterials.length = 0;
     this.flashMaterials.length = 0;
     this.originalEmissives.length = 0;
+    this.originalIntensities.length = 0;
   }
 
   private setHitFlash(active: boolean): void {
@@ -311,7 +420,7 @@ export class Enemy {
         mat.emissiveIntensity = 2.4;
       } else {
         mat.emissive.copy(this.originalEmissives[i]);
-        mat.emissiveIntensity = 1.1;
+        mat.emissiveIntensity = this.originalIntensities[i];
       }
     }
   }
@@ -320,6 +429,7 @@ export class Enemy {
     this.ownedMaterials.push(mat);
     this.flashMaterials.push(mat);
     this.originalEmissives.push(mat.emissive.clone());
+    this.originalIntensities.push(mat.emissiveIntensity);
     return mat;
   }
 
@@ -401,8 +511,8 @@ export class Enemy {
           flatShading: true,
         })
       );
-      const torso = new THREE.Mesh(geos.bugTorso, torsoMat);
-      torso.scale.set(0.85, 0.65, 1.55);
+      const torso = new THREE.Mesh(bugArmor ?? geos.bugTorso, torsoMat);
+      if (!bugArmor) torso.scale.set(0.85, 0.65, 1.55);
       this.visualGroup.add(torso);
 
       const head = new THREE.Mesh(geos.bugHead, torsoMat);

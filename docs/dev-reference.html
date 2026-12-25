@@ -1,0 +1,408 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Rift Invasion · 开发参考与工具</title>
+  <style>
+    :root {
+      --bg: #0b1120;
+      --surface: #111827;
+      --surface-2: #162033;
+      --border: rgba(148, 163, 184, 0.22);
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --cyan: #38e8ff;
+      --cyan-soft: rgba(56, 232, 255, 0.14);
+      --amber: #fbbf24;
+      --red: #fb7185;
+      --purple: #a855f7;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      padding: 32px 20px 64px;
+      background: radial-gradient(circle at 20% 0%, rgba(56, 232, 255, 0.08), transparent 45%),
+        var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC",
+        "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      line-height: 1.6;
+    }
+
+    .container {
+      max-width: 980px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 24px;
+    }
+
+    header {
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 16px;
+    }
+
+    header .eyebrow {
+      font-size: 12px;
+      letter-spacing: 2px;
+      text-transform: uppercase;
+      color: var(--cyan);
+      font-weight: 600;
+    }
+
+    header h1 {
+      margin: 6px 0 6px;
+      font-size: 26px;
+      font-weight: 800;
+    }
+
+    header p {
+      margin: 0;
+      font-size: 14px;
+      color: var(--muted);
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 22px;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+
+    .card-header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 12px;
+    }
+
+    .card-header h2 {
+      margin: 0;
+      font-size: 18px;
+      font-weight: 700;
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      font-size: 12px;
+      font-weight: 600;
+      padding: 2px 10px;
+      border-radius: 999px;
+      background: var(--cyan-soft);
+      color: var(--cyan);
+      border: 1px solid rgba(56, 232, 255, 0.35);
+    }
+
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 16px;
+    }
+
+    @media (max-width: 720px) {
+      .grid-2 {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .subcard {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .subcard-title {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 14px;
+      font-weight: 700;
+    }
+
+    .subcard-note {
+      margin: 0;
+      font-size: 13px;
+      color: var(--muted);
+      text-align: center;
+    }
+
+    .subcard-note strong {
+      color: var(--text);
+    }
+
+    svg {
+      display: block;
+      width: 100%;
+      height: auto;
+    }
+
+    .template-box {
+      background: var(--surface-2);
+      border: 1px solid rgba(56, 232, 255, 0.3);
+      border-radius: 12px;
+      padding: 14px 16px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .template-box .tpl-label {
+      font-size: 12px;
+      color: var(--cyan);
+      font-weight: 600;
+      margin-bottom: 4px;
+    }
+
+    .template-box .tpl-text {
+      margin: 0;
+      font-size: 13.5px;
+      color: var(--text);
+    }
+
+    .copy-btn {
+      flex-shrink: 0;
+      padding: 8px 14px;
+      border-radius: 8px;
+      border: 1px solid rgba(56, 232, 255, 0.45);
+      background: rgba(56, 232, 255, 0.14);
+      color: var(--cyan);
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.15s ease, transform 0.08s ease;
+    }
+
+    .copy-btn:hover {
+      background: rgba(56, 232, 255, 0.24);
+    }
+
+    .copy-btn:active {
+      transform: scale(0.96);
+    }
+
+    .legend-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 14px;
+      font-size: 12.5px;
+      color: var(--muted);
+    }
+
+    .legend-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      display: inline-block;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div class="eyebrow">RIFT INVASION · DEV REFERENCE</div>
+      <h1>开发参考与常用图解</h1>
+      <p>用于沉淀项目中的坐标系、角度规范、交互说明与开发小工具，直接用浏览器打开即可查看。</p>
+    </header>
+
+    <!-- ============================================================
+         模块 1：水平方向 / 方位角（Yaw / Azimuth）
+         ============================================================ -->
+    <section class="card" id="ref-horizontal-angle">
+      <div class="card-header">
+        <h2>图 1 · 水平方向 / 方位角（Yaw / Azimuth）俯视图</h2>
+        <span class="badge">管前后左右 · 整圈 360°</span>
+      </div>
+
+      <div class="grid-2">
+        <!-- 方式一：-180° ~ +180° -->
+        <div class="subcard">
+          <div class="subcard-title">
+            <span>方式一：-180° ~ +180°</span>
+            <span class="badge">推荐</span>
+          </div>
+          <svg viewBox="0 0 280 240" style="max-width: 280px" aria-label="-180到+180水平方位角俯视图">
+            <circle cx="140" cy="122" r="82" fill="none" stroke="rgba(148,163,184,0.35)" stroke-width="1.5" stroke-dasharray="4 3" />
+            <!-- 前方 180° -->
+            <path d="M 140 122 L 58 122 A 82 82 0 0 1 222 122 Z" fill="rgba(56,232,255,0.10)" />
+            <!-- 核心 ±50°: dx=82*sin(50)=62.8, dy=82*cos(50)=52.7 -->
+            <path d="M 140 122 L 77.2 69.3 A 82 82 0 0 1 202.8 69.3 Z" fill="rgba(56,232,255,0.28)" stroke="#38e8ff" stroke-width="1.6" />
+            <!-- 十字参考线 -->
+            <line x1="140" y1="36" x2="140" y2="208" stroke="rgba(148,163,184,0.28)" stroke-width="1" />
+            <line x1="54" y1="122" x2="226" y2="122" stroke="rgba(148,163,184,0.28)" stroke-width="1" />
+            <!-- 玩家朝向箭头 -->
+            <line x1="140" y1="122" x2="140" y2="58" stroke="#38e8ff" stroke-width="2.2" />
+            <polygon points="140,48 134,60 146,60" fill="#38e8ff" />
+            <circle cx="140" cy="122" r="6" fill="#f1f5f9" />
+            <!-- 标注 -->
+            <text x="140" y="24" text-anchor="middle" font-size="13" font-weight="700" fill="#f1f5f9">0°（正前方）</text>
+            <text x="140" y="228" text-anchor="middle" font-size="12.5" fill="#94a3b8">±180°（正后方）</text>
+            <text x="26" y="120" text-anchor="middle" font-size="12.5" fill="#94a3b8">-90°</text>
+            <text x="26" y="136" text-anchor="middle" font-size="12" fill="#94a3b8">正左</text>
+            <text x="254" y="120" text-anchor="middle" font-size="12.5" fill="#94a3b8">+90°</text>
+            <text x="254" y="136" text-anchor="middle" font-size="12" fill="#94a3b8">正右</text>
+            <text x="140" y="94" text-anchor="middle" font-size="12.5" font-weight="700" fill="#f1f5f9">±50°</text>
+            <text x="140" y="166" text-anchor="middle" font-size="12" fill="#94a3b8">后方 180°</text>
+          </svg>
+          <p class="subcard-note">
+            描述正面最直观：直接说 <strong>正前方 ±50°</strong> 或 <strong>-90° ~ +90°</strong>。
+          </p>
+        </div>
+
+        <!-- 方式二：0° ~ 360° -->
+        <div class="subcard">
+          <div class="subcard-title">
+            <span>方式二：0° ~ 360°</span>
+            <span style="font-size: 12px; color: var(--muted)">顺时针（指南针习惯）</span>
+          </div>
+          <svg viewBox="0 0 280 240" style="max-width: 280px" aria-label="0到360水平方位角俯视图">
+            <circle cx="140" cy="122" r="82" fill="none" stroke="rgba(148,163,184,0.35)" stroke-width="1.5" stroke-dasharray="4 3" />
+            <!-- 右侧 0°~180° 提示区域 -->
+            <path d="M 140 122 L 140 40 A 82 82 0 0 1 140 204 Z" fill="rgba(251,191,36,0.11)" />
+            <!-- 正面核心区 310°~360° & 0°~50° -->
+            <path d="M 140 122 L 77.2 69.3 A 82 82 0 0 1 202.8 69.3 Z" fill="rgba(56,232,255,0.28)" stroke="#38e8ff" stroke-width="1.6" />
+            <!-- 十字参考线 -->
+            <line x1="140" y1="36" x2="140" y2="208" stroke="rgba(148,163,184,0.28)" stroke-width="1" />
+            <line x1="54" y1="122" x2="226" y2="122" stroke="rgba(148,163,184,0.28)" stroke-width="1" />
+            <!-- 玩家朝向箭头 -->
+            <line x1="140" y1="122" x2="140" y2="58" stroke="#38e8ff" stroke-width="2.2" />
+            <polygon points="140,48 134,60 146,60" fill="#38e8ff" />
+            <circle cx="140" cy="122" r="6" fill="#f1f5f9" />
+            <!-- 标注 -->
+            <text x="140" y="24" text-anchor="middle" font-size="13" font-weight="700" fill="#f1f5f9">0° / 360°（正前方）</text>
+            <text x="140" y="228" text-anchor="middle" font-size="12.5" fill="#94a3b8">180°（正后方）</text>
+            <text x="26" y="120" text-anchor="middle" font-size="12.5" fill="#94a3b8">270°</text>
+            <text x="26" y="136" text-anchor="middle" font-size="12" fill="#94a3b8">正左</text>
+            <text x="254" y="120" text-anchor="middle" font-size="12.5" fill="#94a3b8">90°</text>
+            <text x="254" y="136" text-anchor="middle" font-size="12" fill="#94a3b8">正右</text>
+            <text x="110" y="94" text-anchor="middle" font-size="12" font-weight="700" fill="#f1f5f9">310°~</text>
+            <text x="169" y="94" text-anchor="middle" font-size="12" font-weight="700" fill="#f1f5f9">0°~50°</text>
+            <text x="182" y="156" text-anchor="middle" font-size="12" fill="#fbbf24">0°~180°</text>
+            <text x="182" y="172" text-anchor="middle" font-size="11.5" fill="#94a3b8">实际是右侧半圆</text>
+          </svg>
+          <p class="subcard-note">
+            表达正面需拆成 <strong>310°~360°</strong> 和 <strong>0°~50°</strong> 两段，口头容易误解。
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================================================
+         模块 2：垂直高度 / 仰俯角（Pitch / Elevation）
+         ============================================================ -->
+    <section class="card" id="ref-vertical-angle">
+      <div class="card-header">
+        <h2>图 2 · 垂直高度 / 仰俯角（Pitch / Elevation）侧视图</h2>
+        <span class="badge">管上下高低 · 半圈 -90° ~ +90°</span>
+      </div>
+
+      <div class="subcard">
+        <svg viewBox="0 0 560 300" style="max-width: 560px" aria-label="垂直仰俯角侧视图">
+          <!-- 原点 (130, 150)，半径 r = 122 -->
+          <!-- 完整 -90° ~ +90° 半圆轮廓 -->
+          <path d="M 130 28 A 122 122 0 0 1 130 272" fill="none" stroke="rgba(148,163,184,0.35)" stroke-width="1.5" stroke-dasharray="4 3" />
+          <!-- 头顶高空区 (+12° ~ +90°): +12° -> dx=122*cos(12)=119.3, dy=-122*sin(12)=-25.4 -> (249.3, 124.6) -->
+          <path d="M 130 150 L 130 28 A 122 122 0 0 1 249.3 124.6 Z" fill="rgba(251,113,133,0.14)" stroke="rgba(251,113,133,0.55)" stroke-width="1" stroke-dasharray="4 3" />
+          <!-- 脚下低空区 (-90° ~ -10°): -10° -> dx=122*cos(10)=120.1, dy=+122*sin(10)=+21.2 -> (250.1, 171.2) -->
+          <path d="M 130 150 L 250.1 171.2 A 122 122 0 0 1 130 272 Z" fill="rgba(148,163,184,0.08)" />
+          <!-- 舒适平视区 (-10° ~ +12°) -->
+          <path d="M 130 150 L 249.3 124.6 A 122 122 0 0 1 250.1 171.2 Z" fill="rgba(56,232,255,0.32)" stroke="#38e8ff" stroke-width="2" />
+
+          <!-- 垂直中轴 & 水平平视线 (0°) -->
+          <line x1="130" y1="24" x2="130" y2="276" stroke="rgba(148,163,184,0.3)" stroke-width="1" />
+          <line x1="130" y1="150" x2="254" y2="150" stroke="#f1f5f9" stroke-width="1.5" stroke-dasharray="5 3" />
+
+          <!-- 玩家持手机简图 -->
+          <circle cx="96" cy="146" r="12" fill="none" stroke="#f1f5f9" stroke-width="2" />
+          <line x1="96" y1="158" x2="96" y2="212" stroke="#f1f5f9" stroke-width="2" />
+          <line x1="96" y1="170" x2="122" y2="156" stroke="#f1f5f9" stroke-width="2" />
+          <line x1="96" y1="212" x2="84" y2="246" stroke="#f1f5f9" stroke-width="2" />
+          <line x1="96" y1="212" x2="108" y2="246" stroke="#f1f5f9" stroke-width="2" />
+          <rect x="121" y="142" width="7" height="16" rx="2" fill="#38e8ff" />
+          <text x="96" y="268" text-anchor="middle" font-size="12.5" fill="#94a3b8">玩家（侧视）</text>
+
+          <!-- 极值角度标注 -->
+          <text x="130" y="17" text-anchor="middle" font-size="13" font-weight="700" fill="#f1f5f9">+90°（正头顶）</text>
+          <text x="130" y="293" text-anchor="middle" font-size="13" font-weight="700" fill="#94a3b8">-90°（正脚下）</text>
+
+          <!-- 扇区角度边界标注 -->
+          <text x="260" y="126" font-size="12.5" font-weight="600" fill="#38e8ff">+12°</text>
+          <text x="260" y="154" font-size="12" fill="#f1f5f9">0° 平视</text>
+          <text x="260" y="178" font-size="12.5" font-weight="600" fill="#38e8ff">-10°</text>
+
+          <!-- 右侧说明文字 -->
+          <line x1="216" y1="74" x2="318" y2="74" stroke="rgba(251,113,133,0.7)" stroke-width="1.2" />
+          <text x="326" y="70" font-size="13.5" font-weight="700" fill="#fb7185">头顶高空区（+12° ~ +90°）</text>
+          <text x="326" y="89" font-size="12.5" fill="#94a3b8">角度过大时需要把手机举过头顶</text>
+
+          <text x="326" y="146" font-size="13.5" font-weight="700" fill="#38e8ff">舒适平视区（-10° ~ +12°）</text>
+          <text x="326" y="165" font-size="12.5" fill="#94a3b8">当前敌人高度 · 自然握持即可瞄准</text>
+
+          <line x1="214" y1="226" x2="318" y2="226" stroke="rgba(148,163,184,0.45)" stroke-width="1.2" />
+          <text x="326" y="222" font-size="13.5" font-weight="700" fill="#cbd5e1">脚下低区（-90° ~ -10°）</text>
+          <text x="326" y="241" font-size="12.5" fill="#94a3b8">需要低头往下看地面</text>
+        </svg>
+
+        <div class="legend-row">
+          <span class="legend-item"><span class="dot" style="background: #38e8ff"></span>舒适平视区（推荐主要生成带）</span>
+          <span class="legend-item"><span class="dot" style="background: #fb7185"></span>高空区（仰角过高易手酸）</span>
+          <span class="legend-item"><span class="dot" style="background: #94a3b8"></span>低区（需低头）</span>
+        </div>
+      </div>
+
+      <!-- 一句话需求描述模板 -->
+      <div class="template-box">
+        <div>
+          <div class="tpl-label">可直接复用的需求描述模板</div>
+          <p class="tpl-text" id="tpl-text">
+            敌人生成位置调整为：水平方向主要集中在正前方 ±50°（约 75% 正面、18% 前侧 ±50°~±90°、7% 后方），垂直仰俯角限制在 -10° ~ +12° 的平视区间，不要刷在头顶或脚下。
+          </p>
+        </div>
+        <button type="button" class="copy-btn" id="copy-btn">复制模板</button>
+      </div>
+    </section>
+
+    <!-- 后续新增的开发参考图、配置表或小工具，可以按上面的 <section class="card"> 结构继续往下添加 -->
+  </div>
+
+  <script>
+    const copyBtn = document.getElementById('copy-btn');
+    const tplText = document.getElementById('tpl-text');
+    copyBtn.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(tplText.textContent.trim());
+        copyBtn.textContent = '已复制 ✓';
+        setTimeout(() => (copyBtn.textContent = '复制模板'), 1600);
+      } catch {
+        copyBtn.textContent = '请手动选中复制';
+        setTimeout(() => (copyBtn.textContent = '复制模板'), 1800);
+      }
+    });
+  </script>
+</body>
+</html>

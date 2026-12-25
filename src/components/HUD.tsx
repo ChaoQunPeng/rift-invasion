@@ -1,3 +1,6 @@
+import { endlessWave } from '../state/GameState';
+import { CLASSIC_DURATION, waveAt } from '../engine/Waves';
+import { COMBO_SECONDS, comboMultiplier, PULSE_COST } from '../engine/Progression';
 import React, { useEffect, useState } from 'react';
 import { useGameStore } from '../state/GameState';
 
@@ -5,6 +8,7 @@ interface HUDProps {
   onFireStart: () => void;
   onFireEnd: () => void;
   onReload: () => void;
+  onPulse: () => void;
   onPause: () => void;
   onRecalibrate: () => void;
   onToggleDebug: () => void;
@@ -14,10 +18,13 @@ export const HUD: React.FC<HUDProps> = ({
   onFireStart,
   onFireEnd,
   onReload,
+  onPulse,
   onPause,
   onRecalibrate,
   onToggleDebug,
 }) => {
+  const classic = useGameStore((s) => s.mode === 'classic');
+  const boss = useGameStore((s) => s.boss);
   const health = useGameStore((s) => s.health);
   const maxHealth = useGameStore((s) => s.maxHealth);
   const timeRemaining = useGameStore((s) => s.timeRemaining);
@@ -27,14 +34,26 @@ export const HUD: React.FC<HUDProps> = ({
   const reloadProgress = useGameStore((s) => s.reloadProgress);
   const score = useGameStore((s) => s.score);
   const kills = useGameStore((s) => s.kills);
+  const combo = useGameStore(s => s.combo);
+  const comboRemaining = useGameStore(s => s.comboRemaining);
+  const shieldActive = useGameStore(s => s.shieldActive);
+  const pulseCharge = useGameStore(s => s.pulseCharge);
+  const pulseAt = useGameStore(s => s.pulseAt);
+  const targetMode = useGameStore(s => s.mode === 'training');
+  const endless = useGameStore(s => s.mode === 'endless');
+  const weaponName = useGameStore(s => s.weapon === 'shotgun' ? '霰弹枪' : '脉冲步枪');
+  const charged = pulseCharge === PULSE_COST;
   const radarBlips = useGameStore((s) => s.radarBlips);
   const edgeIndicators = useGameStore((s) => s.edgeIndicators);
   const damageNumbers = useGameStore((s) => s.damageNumbers);
   const hitMarkerAt = useGameStore((s) => s.hitMarkerAt);
-  const hitMarkerKill = useGameStore((s) => s.hitMarkerKill);
+  const hitMarker = useGameStore((s) => s.hitMarker);
   const damageFlashAt = useGameStore((s) => s.damageFlashAt);
   const recalibratedAt = useGameStore((s) => s.recalibratedAt);
   const controlMode = useGameStore((s) => s.controlMode);
+  const debugNoReload = useGameStore((s) => s.debugNoReload);
+  const autoFire = useGameStore((s) => s.autoFire);
+  const aimAssist = useGameStore((s) => s.aimAssist);
   const cameraError = useGameStore((s) => s.cameraError);
   const orientationError = useGameStore((s) => s.orientationError);
 
@@ -43,39 +62,50 @@ export const HUD: React.FC<HUDProps> = ({
   const [showCalibToast, setShowCalibToast] = useState(false);
 
   useEffect(() => {
-    if (!hitMarkerAt) return;
+    // 暂停会卸载 HUD，恢复时跳过已经过期的命中动画。
+    const remaining = 140 - (performance.now() - hitMarkerAt);
+    if (!hitMarkerAt || remaining <= 0) return;
     setShowHitMarker(true);
-    const t = window.setTimeout(() => setShowHitMarker(false), 140);
+    const t = window.setTimeout(() => setShowHitMarker(false), remaining);
     return () => window.clearTimeout(t);
   }, [hitMarkerAt]);
 
   useEffect(() => {
-    if (!damageFlashAt) return;
+    // 选卡和暂停结束后不重播已经过期的受击及校准提示。
+    const remaining = 260 - (performance.now() - damageFlashAt);
+    if (!damageFlashAt || remaining <= 0) return;
     setShowDamageFlash(true);
-    const t = window.setTimeout(() => setShowDamageFlash(false), 260);
+    const t = window.setTimeout(() => setShowDamageFlash(false), remaining);
     return () => window.clearTimeout(t);
   }, [damageFlashAt]);
 
   useEffect(() => {
-    if (!recalibratedAt) return;
+    const remaining = 1400 - (performance.now() - recalibratedAt);
+    if (!recalibratedAt || remaining <= 0) return;
     setShowCalibToast(true);
-    const t = window.setTimeout(() => setShowCalibToast(false), 1400);
+    const t = window.setTimeout(() => setShowCalibToast(false), remaining);
     return () => window.clearTimeout(t);
   }, [recalibratedAt]);
 
   const healthPct = Math.max(0, Math.min(100, (health / maxHealth) * 100));
   const ammoPct = Math.max(0, Math.min(100, (ammo / maxAmmo) * 100));
-  const seconds = Math.ceil(timeRemaining);
-  const timerFormatted = `00:${String(seconds).padStart(2, '0')}`;
+  const seconds = endless ? Math.floor(timeRemaining) : Math.ceil(timeRemaining);
+  const timerFormatted = `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
+  const wave = classic ? waveAt(CLASSIC_DURATION - seconds) : null;
   const isLowHealth = healthPct <= 30;
-  const isLowTime = seconds <= 10;
+  const isLowTime = !endless && seconds <= 10;
+  // 弹药栏显示本局已开启的射击选项，换弹期间优先显示进度。
+  const fireMode = autoFire ? (aimAssist ? '自动 · 辅助' : '自动射击') : (aimAssist ? '辅助瞄准' : weaponName);
 
   return (
     <div className="hud-root">
       {/* Screen-edge red damage flash */}
       <div className={`damage-vignette ${showDamageFlash ? 'active' : ''}`} />
+      {pulseAt > 0 && performance.now() - pulseAt < 500 && (
+        <div key={pulseAt} className="pulse-wave" />
+      )}
 
-      {/* Off-screen directional red danger indicators */}
+      {/* 同方向只显示最紧急的威胁，红色双箭头代表即将攻击 */}
       <div className="edge-indicators-layer">
         {edgeIndicators.map((ind) => {
           const deg = (ind.angle * 180) / Math.PI;
@@ -83,13 +113,16 @@ export const HUD: React.FC<HUDProps> = ({
           const radiusY = 39;
           const left = 50 + Math.sin(ind.angle) * radiusX;
           const top = 50 - Math.cos(ind.angle) * radiusY;
+          // 顶部箭头绕开波次条，横屏保留中心瞄准空间。
+          const inset = boss ? 180 : classic ? 148 : 108;
           return (
             <div
               key={ind.id}
-              className="edge-indicator"
+              className={`edge-indicator ${ind.urgent ? 'urgent' : ''}`}
               style={{
                 left: `${left}%`,
-                top: `${top}%`,
+                // 正后方箭头要避开底部射击键，横屏时限制预留高度。
+                top: `clamp(min(37%, ${inset}px + var(--safe-top)), ${top}%, 100% - min(36%, 140px + var(--safe-bottom)))`,
                 opacity: 0.3 + ind.intensity * 0.7,
                 transform: `translate(-50%, -50%) rotate(${deg}deg) scale(${0.85 + ind.intensity * 0.4})`,
               }}
@@ -104,16 +137,22 @@ export const HUD: React.FC<HUDProps> = ({
       <div className="hud-top">
         {/* Top-left: Health */}
         <div className={`hud-panel health-panel ${isLowHealth ? 'danger' : ''}`}>
-          <div className="hud-label">护盾生命 HP</div>
+          <div className="hud-label">生命 HP {shieldActive && <b className="shield-ready">盾 ×1</b>}</div>
           <div className="health-value">{Math.ceil(health)}</div>
           <div className="bar-track">
             <div className="bar-fill health-fill" style={{ width: `${healthPct}%` }} />
           </div>
+          {combo > 0 && (
+            <div className="combo-meter">
+              {combo} 连杀 · ×{comboMultiplier(combo)}
+              <i style={{ width: `${100 * comboRemaining / COMBO_SECONDS}%` }} />
+            </div>
+          )}
         </div>
 
         {/* Top-center: Survival Countdown */}
         <div className={`hud-timer ${isLowTime ? 'urgent' : ''}`}>
-          <div className="timer-label">生存倒计时</div>
+          <div className="timer-label">{endless ? `第 ${endlessWave(seconds)} 波` : targetMode ? '训练倒计时' : classic ? '经典倒计时' : '生存倒计时'}</div>
           <div className="timer-value">{timerFormatted}</div>
         </div>
 
@@ -159,25 +198,47 @@ export const HUD: React.FC<HUDProps> = ({
         </div>
       </div>
 
-      {/* Warning banner if sensor/camera fallback active */}
-      {(cameraError || orientationError) && (
-        <div className="hud-warning-strip">
-          {orientationError || cameraError}
-        </div>
-      )}
-
-      {showCalibToast && <div className="hud-toast">视角已重新校准</div>}
+      {/* 同一列排布波次和权限提示，避免覆盖双核血量。 */}
+      <div className="hud-messages">
+        {boss ? (
+          <div className="wave-banner boss-banner">
+            <div className="boss-title">
+              <strong>裂隙领主</strong>
+              <span>{boss.hint}</span>
+            </div>
+            <progress aria-label="领主生命" max={boss.max} value={boss.hp} />
+            {(boss.left > 0 || boss.right > 0) && (
+              <div className="core-status">
+                <span>左核 {boss.left || '已破'}</span>
+                <span>右核 {boss.right || '已破'}</span>
+              </div>
+            )}
+          </div>
+        ) : wave && (
+          <div className={`wave-banner ${wave.id}`}>{wave.title}</div>
+        )}
+        {showCalibToast ? (
+          <div className="hud-toast">视角已重新校准</div>
+        ) : (cameraError || orientationError) && (
+          <div className="hud-warning-strip">{orientationError || cameraError}</div>
+        )}
+      </div>
 
       {/* Floating damage numbers */}
       <div className="damage-numbers-layer">
         {damageNumbers.map((d) => (
           <div
             key={d.id}
-            className={`damage-number ${d.isCrit ? 'crit' : ''}`}
-            style={{ left: `${d.x}%`, top: `${d.y}%` }}
+            className={`damage-number ${d.shieldHit ? 'shield' : d.isCrit ? 'crit' : ''}`}
+            style={{
+              // 连发时在准星两侧交替飘字，给下一发留出瞄准区域。
+              left: `calc(${d.x}% + ${d.id % 2 ? 52 : -52}px)`,
+              top: `calc(${d.y}% - 30px)`,
+            }}
           >
-            {d.value}
-            {d.isCrit ? '!' : ''}
+            {d.shieldHit === 'break' ? '破盾' : (
+              <>{d.shieldHit && '盾 '}{d.value}{d.isCrit ? '!' : ''}</>
+            )}
           </div>
         ))}
       </div>
@@ -192,7 +253,7 @@ export const HUD: React.FC<HUDProps> = ({
         <div className="crosshair-dot" />
 
         {showHitMarker && (
-          <div className={`hit-marker ${hitMarkerKill ? 'kill' : ''}`}>
+          <div key={hitMarkerAt} className={`hit-marker ${hitMarker}`}>
             <span className="hm-bar b1" />
             <span className="hm-bar b2" />
             <span className="hm-bar b3" />
@@ -209,6 +270,15 @@ export const HUD: React.FC<HUDProps> = ({
 
       {/* Bottom HUD controls */}
       <div className="hud-bottom">
+        {/* 脉冲独立于射击与换弹，尚未充满时仅展示进度。 */}
+        {!targetMode && (
+          <button type="button" className="pulse-button" disabled={!charged} onClick={onPulse}
+            title="对画面内的敌人造成 80 点伤害 (Q)">
+            <strong>{controlMode === 'desktop' && 'Q · '}脉冲</strong>
+            <span>{charged ? '释放' : `${pulseCharge} / ${PULSE_COST}`}</span>
+            <i style={{ width: `${100 * pulseCharge / PULSE_COST}%` }} />
+          </button>
+        )}
         {/* Bottom-left: 360° Mini Radar */}
         <div className="radar-box">
           <div className="radar-fov-cone" />
@@ -220,7 +290,7 @@ export const HUD: React.FC<HUDProps> = ({
           {radarBlips.map((b) => (
             <div
               key={b.id}
-              className={`radar-blip type-${b.type} ${b.danger > 0.72 ? 'urgent' : ''}`}
+              className={`radar-blip type-${b.type} ${b.urgent ? 'urgent' : ''}`}
               style={{
                 left: `${50 + b.x * 46}%`,
                 top: `${50 + b.y * 46}%`,
@@ -230,45 +300,8 @@ export const HUD: React.FC<HUDProps> = ({
           <div className="radar-tag">360° RADAR</div>
         </div>
 
-        {/* Bottom-center: Ammo Display */}
-        <div className="ammo-panel">
-          <div className="ammo-nums">
-            <span className={`ammo-current ${ammo <= 6 ? 'low' : ''}`}>
-              {isReloading ? '--' : ammo}
-            </span>
-            <span className="ammo-sep">/</span>
-            <span className="ammo-max">{maxAmmo}</span>
-          </div>
-          <div className="bar-track ammo-track">
-            <div
-              className={`bar-fill ammo-fill ${isReloading ? 'reloading' : ''}`}
-              style={{ width: `${isReloading ? reloadProgress * 100 : ammoPct}%` }}
-            />
-          </div>
-          <div className="ammo-hint">
-            {isReloading
-              ? '能量弹匣充能中...'
-              : controlMode === 'desktop'
-                ? '拖动转向 · 点击射击 · R 换弹'
-                : '能量脉冲步枪'}
-          </div>
-        </div>
-
-        {/* Bottom-right: Reload & Fire Buttons */}
-        <div className="combat-controls">
-          <button
-            type="button"
-            className="reload-btn"
-            disabled={isReloading || ammo >= maxAmmo}
-            onPointerDown={(e) => {
-              e.stopPropagation();
-              onReload();
-            }}
-          >
-            <span>R</span>
-            <small>换弹</small>
-          </button>
-
+        {/* Bottom-center: Hero Fire Button */}
+        <div className="fire-control-center">
           <button
             type="button"
             className="fire-btn"
@@ -287,7 +320,57 @@ export const HUD: React.FC<HUDProps> = ({
             }}
             onLostPointerCapture={() => onFireEnd()}
           >
+            <span className="fire-btn-ring" />
             <span className="fire-btn-inner">射击</span>
+          </button>
+        </div>
+
+        {/* Bottom-right: Integrated Weapon Status & Reload Dock */}
+        <div
+          className={`weapon-dock ${!debugNoReload && ammo <= maxAmmo * 0.2 && !isReloading ? 'low-ammo' : ''} ${isReloading ? 'reloading' : ''}`}
+        >
+          <div className="weapon-status">
+            <div className="ammo-nums">
+              <span className={`ammo-current ${!debugNoReload && ammo <= maxAmmo * 0.2 ? 'low' : ''}`}>
+                {debugNoReload ? '∞' : isReloading ? '--' : ammo}
+              </span>
+              {!debugNoReload && (
+                <>
+                  <span className="ammo-sep">/</span>
+                  <span className="ammo-max">{maxAmmo}</span>
+                </>
+              )}
+            </div>
+            <div className="bar-track ammo-track">
+              <div
+                className={`bar-fill ammo-fill ${isReloading ? 'reloading' : ''}`}
+                style={{
+                  width: `${debugNoReload ? 100 : isReloading ? reloadProgress * 100 : ammoPct}%`,
+                }}
+              />
+            </div>
+            <div className="ammo-hint">
+              {debugNoReload
+                ? '无限弹药'
+                : isReloading
+                  ? `充能 ${Math.round(reloadProgress * 100)}%`
+                  : fireMode}
+            </div>
+          </div>
+
+          <button
+            type="button"
+            className={`reload-btn ${!debugNoReload && !isReloading && ammo < maxAmmo ? 'ready' : ''}`}
+            disabled={debugNoReload || isReloading || ammo >= maxAmmo}
+            onPointerDown={(e) => {
+              e.stopPropagation();
+              onReload();
+            }}
+          >
+            <span className="reload-key">{controlMode === 'desktop' ? 'R' : '↻'}</span>
+            <span className="reload-text">
+              {debugNoReload ? '免换弹' : isReloading ? '充能中' : '换弹'}
+            </span>
           </button>
         </div>
       </div>

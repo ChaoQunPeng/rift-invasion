@@ -1,4 +1,4 @@
-export type GamePhase = 'home' | 'playing' | 'paused' | 'victory' | 'defeat';
+export type GamePhase = 'home' | 'playing' | 'paused' | 'upgrading' | 'victory' | 'defeat';
 
 export type ControlMode = 'ar' | 'desktop';
 
@@ -25,15 +25,17 @@ export interface RadarBlip {
   y: number;
   /** Distance in world units */
   distance: number;
-  /** 0..1 danger urgency */
-  danger: number;
+  urgent: boolean;
 }
 
 export interface EdgeIndicator {
+  urgent: boolean;
   id: string;
+  /** 预计距离下次攻击的秒数，用于同方向威胁排序。 */
+  secondsToAttack: number;
   /** Angle in radians around screen center (0 = top, PI/2 = right) */
   angle: number;
-  /** 0..1 intensity based on proximity */
+  /** 0..1，越接近攻击时刻越亮 */
   intensity: number;
   /** Distance in meters */
   distance: number;
@@ -46,6 +48,7 @@ export interface DamageNumberItem {
   x: number;
   y: number;
   isCrit: boolean;
+  shieldHit?: 'absorb' | 'break';
   createdAt: number;
 }
 
@@ -54,6 +57,8 @@ export interface GameStats {
   kills: number;
   shotsFired: number;
   shotsHit: number;
+  crits: number;
+  bestCombo: number;
   score: number;
 }
 

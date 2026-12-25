@@ -12,6 +12,7 @@ export class SceneManager {
 
   private readonly desktopEnvGroup: THREE.Group;
   private readonly ambientDust: THREE.Points;
+  private readonly hemi = new THREE.HemisphereLight(0x88d8ff, 0x2a1448, 1.1);
   private quality: QualityLevel = 'high';
   private container: HTMLElement | null = null;
 
@@ -31,8 +32,7 @@ export class SceneManager {
     this.applyQuality('high');
 
     // Lighting setup
-    const hemi = new THREE.HemisphereLight(0x88d8ff, 0x2a1448, 1.1);
-    this.scene.add(hemi);
+    this.scene.add(this.hemi);
 
     const keyLight = new THREE.DirectionalLight(0xeef8ff, 1.6);
     keyLight.position.set(6, 12, 8);
@@ -84,6 +84,11 @@ export class SceneManager {
     const dpr = window.devicePixelRatio || 1;
     const maxDpr = level === 'high' ? 2 : level === 'medium' ? 1.35 : 1;
     this.renderer.setPixelRatio(Math.min(dpr, maxDpr));
+  }
+
+  /** 平滑跟随环境亮度，关闭摄像头立即恢复桌面默认值。 */
+  public adaptLight(target: number, dt: number, active: boolean) {
+    this.hemi.intensity = active ? THREE.MathUtils.damp(this.hemi.intensity, target, 3, dt) : 1.1;
   }
 
   public getQuality(): QualityLevel {

@@ -1,11 +1,15 @@
 import * as THREE from 'three';
-import type { EnemyType, QualityLevel } from '../types/game';
+import { Lord } from './Lord';
+import { waveAt, type Wave } from './Waves';
+import type { EnemyType } from '../types/game';
 import { disposeSharedEnemyGeometries, Enemy } from './Enemy';
 
 export interface EnemyUpdateEvents {
-  playerDamage: number;
-  attackPositions: THREE.Vector3[];
-  spawnPositions: THREE.Vector3[];
+  // 同帧多次攻击分别记录，一次护盾只抵消第一击。
+  attacks: { position: THREE.Vector3; damage: number }[];
+  supply?: 'fixed' | 'random';
+  spawns: { position: THREE.Vector3; giant: boolean }[];
+  clearRifts: boolean;
 }
 
 /**
@@ -17,17 +21,15 @@ export class EnemyManager {
   private readonly enemies: Enemy[] = [];
   private readonly enemyMap = new Map<string, Enemy>();
 
+  private wave: Wave | null = null;
+  public lord: Lord | null = null;
   private spawnTimer = 0.6;
   private spawnedTotal = 0;
-  private maxEnemies = 12;
+  private readonly targets: THREE.Mesh[] = [];
   private debugTargetMode = false;
 
   constructor(scene: THREE.Scene) {
     this.scene = scene;
-  }
-
-  public setQuality(quality: QualityLevel): void {
-    this.maxEnemies = quality === 'high' ? 12 : quality === 'medium' ? 9 : 7;
   }
 
   public setDebugTargetMode(enabled: boolean): void {
@@ -46,15 +48,15 @@ export class EnemyManager {
     return count;
   }
 
-  public getRaycastTargets(): THREE.Object3D[] {
-    const targets: THREE.Object3D[] = [];
-    for (let i = 0; i < this.enemies.length; i++) {
-      const e = this.enemies[i];
-      if (e.isAlive()) {
-        targets.push(e.hitCollider);
-      }
+  /** 自动射击复用列表，渲染前同步本帧的怪物移动和出场缩放。 */
+  public getRaycastTargets(): THREE.Mesh[] {
+    this.targets.length = 0;
+    for (const enemy of this.enemies) {
+      if (!enemy.targetable) continue;
+      enemy.hitCollider.updateWorldMatrix(true, false);
+      this.targets.push(enemy.hitCollider);
     }
-    return targets;
+    return this.targets;
   }
 
   public getEnemyById(id: string): Enemy | undefined {
@@ -62,6 +64,10 @@ export class EnemyManager {
   }
 
   public reset(): void {
+    this.wave = null;
+    this.lord?.dispose();
+    this.lord = null;
+    this.targets.length = 0;
     for (const enemy of this.enemies) {
       this.scene.remove(enemy.root);
       enemy.dispose();
@@ -98,40 +104,59 @@ export class EnemyManager {
     return positions;
   }
 
-  /**
-   * Updates spawning, movement, attacks, and cleanup.
-   * @param elapsedProgress 0..1 progress through the 60s survival match
-   */
-  public update(dt: number, elapsedProgress: number): EnemyUpdateEvents {
+  /** 经典模式按局内秒数推进，生存模式沿用原刷怪曲线。 */
+  public update(dt: number, elapsedProgress: number, classicTime: number | null): EnemyUpdateEvents {
     const events: EnemyUpdateEvents = {
-      playerDamage: 0,
-      attackPositions: [],
-      spawnPositions: [],
+      attacks: [],
+      spawns: [],
+      clearRifts: false,
     };
 
-    // Spawn logic (disabled when in fixed verification target mode)
-    if (!this.debugTargetMode) {
+    let enemyDt = dt;
+    const wave = classicTime === null ? null : waveAt(classicTime);
+    if (classicTime !== null && wave && wave !== this.wave) {
+      // 补给与预警清场，不计击杀分，以保证玩家有完整准备时间。
+      if (wave.id === 'supply' || wave.id === 'warning') {
+        this.reset();
+        events.clearRifts = true;
+        events.supply = wave.id === 'supply' ? 'fixed' : 'random';
+      }
+      this.wave = wave;
+      this.spawnTimer = 0;
+      if (wave.id === 'warning') {
+        // 跨入预警时仅计算波次内的帧时间，双核与决战倒计时同步解锁。
+        enemyDt = classicTime - wave.start;
+        const lord = new Lord(this.scene);
+        this.lord = lord;
+        for (const part of [lord.body, ...lord.cores]) {
+          this.enemies.push(part);
+          this.enemyMap.set(part.id, part);
+        }
+        events.spawns.push({ position: lord.body.root.position, giant: true });
+      }
+    }
+    if (!this.debugTargetMode && wave?.interval !== 0) {
       this.spawnTimer -= dt;
       const alive = this.getAliveCount();
-      const targetMax = Math.min(this.maxEnemies, Math.round(4 + elapsedProgress * 8));
+      // 各画质沿用原始 4～12 只的难度曲线，渲染降档不影响刷怪。
+      const targetMax = Math.round(4 + elapsedProgress * 8);
 
       if (this.spawnTimer <= 0 && alive < targetMax) {
         const pos = this.spawnRandomEnemy(elapsedProgress);
-        events.spawnPositions.push(pos);
+        events.spawns.push({ position: pos, giant: false });
 
         // Spawn interval tightens from ~2.4s down to ~1.05s
         const baseInterval = THREE.MathUtils.lerp(2.4, 1.05, elapsedProgress);
-        this.spawnTimer = baseInterval * (0.8 + Math.random() * 0.4);
+        this.spawnTimer = wave?.interval ?? baseInterval * (0.8 + Math.random() * 0.4);
       }
     }
 
     // Update all enemies
     for (let i = this.enemies.length - 1; i >= 0; i--) {
       const enemy = this.enemies[i];
-      const dmg = enemy.update(dt);
+      const dmg = enemy.update(enemyDt);
       if (dmg > 0) {
-        events.playerDamage += dmg;
-        events.attackPositions.push(enemy.root.position.clone());
+        events.attacks.push({ position: enemy.root.position.clone(), damage: dmg });
       }
 
       if (enemy.state === 'dead') {
@@ -142,6 +167,18 @@ export class EnemyManager {
       }
     }
 
+    if (this.lord) {
+      const damage = this.lord.update(enemyDt, () => {
+        for (const x of [-4,4]) {
+          const pos = new THREE.Vector3(x,0,-10);
+          this.spawn('bug', pos, 1);
+          events.spawns.push({ position: pos, giant: false });
+        }
+      });
+      if (damage) {
+        events.attacks.push({ position: this.lord.body.root.position, damage });
+      }
+    }
     return events;
   }
 
@@ -150,23 +187,46 @@ export class EnemyManager {
     disposeSharedEnemyGeometries();
   }
 
+  /** 首道裂隙固定在眼平线前方，后续按波次选择敌人和方位。 */
   private spawnRandomEnemy(elapsedProgress: number): THREE.Vector3 {
-    const type = this.pickEnemyType(elapsedProgress);
+    if (this.wave?.id === 'intro' && this.spawnedTotal === 0) {
+      const front = new THREE.Vector3(0, 0, -14);
+      this.spawn('eye', front, 1);
+      return front;
+    }
+    const type = this.wave?.id === 'intro' ? 'eye' : this.wave?.id === 'invasion' ?
+      (this.spawnedTotal % 2 ? 'bug' : 'crystal') : this.pickEnemyType(elapsedProgress);
     const radius = 13 + Math.random() * 8;
 
-    // First 2 spawns appear somewhat in front so the player immediately sees action;
-    // subsequent spawns cover the entire 360° surroundings (front, back, sides, elevated).
+    // Horizontal azimuth: strongly favor the player's front view so combat stays
+    // comfortable without constant 180° turns:
+    // ~75% core front cone (-50°..+50°), ~18% front flanks (±50°..±90°), ~7% rare rear ambush.
     let azimuth: number;
-    if (this.spawnedTotal === 0) {
-      azimuth = (Math.random() - 0.5) * 0.8; // Front arc (-Z)
+    if (this.wave?.id === 'intro') {
+      azimuth = (Math.random() - 0.5) * 0.32;
+    } else if (this.wave?.id === 'flanks') {
+      azimuth = (this.spawnedTotal % 2 ? 1 : -1) * 0.95;
+    } else if (this.spawnedTotal === 0) {
+      azimuth = THREE.MathUtils.degToRad((Math.random() - 0.5) * 40); // Dead-ahead (-20°..+20°)
     } else if (this.spawnedTotal === 1) {
-      azimuth = (Math.random() > 0.5 ? 1 : -1) * (0.9 + Math.random() * 0.7); // Left or right
+      const side = Math.random() > 0.5 ? 1 : -1;
+      azimuth = THREE.MathUtils.degToRad(side * (25 + Math.random() * 30)); // Front-left or front-right
     } else {
-      azimuth = Math.random() * Math.PI * 2; // Full 360°
+      const r = Math.random();
+      if (r < 0.75) {
+        azimuth = THREE.MathUtils.degToRad((Math.random() - 0.5) * 100); // Core front (-50°..+50°)
+      } else if (r < 0.93) {
+        const side = Math.random() > 0.5 ? 1 : -1;
+        azimuth = THREE.MathUtils.degToRad(side * (50 + Math.random() * 40)); // Side flanks (±50°..±90°)
+      } else {
+        azimuth = Math.PI * 0.5 + Math.random() * Math.PI; // Occasional rear (+90°..+270°)
+      }
     }
 
-    // Elevation: mostly eye-level to upper sky (-8° to +35°)
-    const elevation = THREE.MathUtils.degToRad(-8 + Math.random() * 43);
+    // Vertical elevation: keep enemies in a comfortable eye-level frontal band (-10° to +12°),
+    // weighted toward horizontal (~0°) so the player never has to raise the phone overhead.
+    const centeredRand = (Math.random() + Math.random()) * 0.5; // 0..1 peaked at 0.5
+    const elevation = THREE.MathUtils.degToRad(-10 + centeredRand * 22);
     const horiz = Math.cos(elevation) * radius;
     const x = Math.sin(azimuth) * horiz;
     const y = Math.sin(elevation) * radius;
@@ -174,14 +234,19 @@ export class EnemyManager {
 
     const pos = new THREE.Vector3(x, y, z);
     const speedMult = 1 + elapsedProgress * 0.45;
-    const enemy = new Enemy(type, pos, speedMult, false);
+    this.spawn(type, pos, speedMult);
+    return pos;
+  }
+
+  /** 普通刷怪和领主召唤共用出场效果。 */
+  private spawn(type: EnemyType, pos: THREE.Vector3, speedMult: number) {
+    const elite = this.wave?.id === 'elite' && this.spawnedTotal % 3 === 0;
+    const enemy = new Enemy(type, pos, speedMult, false, elite ? 'elite' : 'normal');
 
     this.enemies.push(enemy);
     this.enemyMap.set(enemy.id, enemy);
     this.scene.add(enemy.root);
     this.spawnedTotal++;
-
-    return pos;
   }
 
   private pickEnemyType(elapsedProgress: number): EnemyType {

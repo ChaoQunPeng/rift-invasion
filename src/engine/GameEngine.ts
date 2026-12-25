@@ -1,4 +1,6 @@
-import { GAME_DURATION, MAX_HEALTH, useGameStore } from '../state/GameState';
+import { discover, endlessWave } from '../state/GameState';
+import { disposeBugArmor, prepareBug } from './BugArmor';
+import { matchDuration, GAME_DURATION, MAX_HEALTH, useGameStore } from '../state/GameState';
 import type { ControlMode, QualityLevel } from '../types/game';
 import { AudioManager } from './AudioManager';
 import { CameraBackground } from './CameraBackground';
@@ -7,7 +9,8 @@ import { EnemyManager } from './EnemyManager';
 import { ParticleSystem } from './ParticleSystem';
 import { RadarSystem } from './RadarSystem';
 import { SceneManager } from './SceneManager';
-import { type ShotOutcome, WeaponSystem } from './WeaponSystem';
+import { COMBO_SECONDS, comboMultiplier, offerUpgrades, PULSE_COST, type Upgrade } from './Progression';
+import { type Impact, type ShotOutcome, WeaponSystem } from './WeaponSystem';
 
 /**
  * Main game engine coordinating the Three.js render loop, real AR sensors,
@@ -32,10 +35,7 @@ export class GameEngine {
   // Match runtime state (synced to Zustand only on changes / throttled)
   private health = MAX_HEALTH;
   private timeRemaining = GAME_DURATION;
-  private score = 0;
-  private kills = 0;
-  private shotsFired = 0;
-  private shotsHit = 0;
+  private comboRemaining = 0;
 
   // Throttlers & adaptive FPS monitor
   private radarAccum = 0;
@@ -109,6 +109,8 @@ export class GameEngine {
       this.sceneManager.setDesktopEnvVisible(true);
     }
 
+    const bugModel = await prepareBug(store.detailedBug);
+    useGameStore.setState({ bugModel });
     this.startNewMatch();
   }
 
@@ -134,12 +136,15 @@ export class GameEngine {
     }
   }
 
-  public setDebugTargetMode(enabled: boolean): void {
-    useGameStore.getState().setDebugTargetMode(enabled);
-    this.enemyManager.setDebugTargetMode(enabled);
-    if (enabled && useGameStore.getState().phase === 'playing') {
-      const positions = this.enemyManager.spawnVerificationTargets();
-      positions.forEach((p) => this.particles.spawnRift(p));
+  public setDebugNoReload(enabled: boolean): void {
+    useGameStore.getState().setDebugNoReload(enabled);
+    this.weaponSystem.setInfiniteAmmo(enabled);
+    if (enabled) {
+      useGameStore.getState().updateHudMetrics({
+        ammo: this.weaponSystem.getAmmo(),
+        isReloading: false,
+        reloadProgress: 0,
+      });
     }
   }
 
@@ -148,18 +153,16 @@ export class GameEngine {
     store.resetMatch();
 
     this.health = MAX_HEALTH;
-    this.timeRemaining = GAME_DURATION;
-    this.score = 0;
-    this.kills = 0;
-    this.shotsFired = 0;
-    this.shotsHit = 0;
+    this.timeRemaining = matchDuration(store);
+    this.comboRemaining = 0;
 
     this.enemyManager.reset();
-    this.weaponSystem.reset();
+    this.weaponSystem.reset(store.weapon, store.violet ? 0xbb86ff : store.gold ? 0xffbb33 : 0x0f172a);
+    this.weaponSystem.setInfiniteAmmo(store.debugNoReload);
     this.particles.clear();
     this.cameraController.recalibrate();
 
-    const isTargetMode = store.debugTargetMode;
+    const isTargetMode = store.mode === 'training';
     this.enemyManager.setDebugTargetMode(isTargetMode);
     if (isTargetMode) {
       const positions = this.enemyManager.spawnVerificationTargets();
@@ -167,6 +170,36 @@ export class GameEngine {
     }
 
     store.setPhase('playing');
+  }
+
+  /** 强化选择独占一个阶段，暂停键和切回前台都不能跳过选择。 */
+  private openSupply(fixed: boolean): void {
+    this.weaponSystem.setTriggerHeld(false);
+    useGameStore.setState({
+      phase: 'upgrading',
+      choices: offerUpgrades(useGameStore.getState().levels, fixed),
+      damageNumbers: [],
+    });
+  }
+
+  /** 只接受本轮提供的选项。恢复时丢弃弹窗期间的帧间隔。 */
+  public chooseUpgrade(key: Upgrade): void {
+    const store = useGameStore.getState();
+    if (store.phase !== 'upgrading' || !store.choices.includes(key)) return;
+    const levels = { ...store.levels, [key]: store.levels[key] + 1 };
+    this.lastFrameTime = performance.now();
+    useGameStore.setState({
+      levels, choices: [], phase: 'playing',
+      shieldActive: store.shieldActive || key === 'shield',
+    });
+  }
+
+  /** 满能量才可释放，脉冲击杀享受连杀和回血，但不为下次脉冲充能。 */
+  public releasePulse(): void {
+    const store = useGameStore.getState();
+    if (store.phase !== 'playing' || store.mode === 'training' || store.pulseCharge < PULSE_COST) return;
+    useGameStore.setState({ pulseCharge: 0, pulseAt: performance.now() });
+    this.resolveImpacts(this.weaponSystem.pulse(this.enemyManager.getEnemies()), true);
   }
 
   public pause(): void {
@@ -207,15 +240,26 @@ export class GameEngine {
       this.weaponSystem.setTriggerHeld(false);
       return;
     }
-    this.audio.unlock();
     this.weaponSystem.setTriggerHeld(held);
+    // 按下立即点射，短于一帧的轻触也能响应。后续连发由主循环处理。
+    if (held) this.fireManualShot();
   }
 
   public fireOnceFromDesktopClick(): void {
     if (useGameStore.getState().phase !== 'playing') return;
     if (this.cameraController.wasRecentDrag()) return;
+    this.fireManualShot();
+  }
+
+  /** 手机射击键与桌面点射采用相同的辅助设置。 */
+  private fireManualShot(): void {
     this.audio.unlock();
-    const { shot, reloadStarted } = this.weaponSystem.tryFireOnce(this.enemyManager);
+    const { aimAssist, levels } = useGameStore.getState();
+    const { shot, reloadStarted } = this.weaponSystem.tryFireOnce(
+      this.enemyManager,
+      aimAssist ? 'assisted' : 'manual',
+      levels
+    );
     if (reloadStarted) {
       this.audio.playReload();
     }
@@ -248,6 +292,7 @@ export class GameEngine {
     this.cameraBg.dispose();
     this.cameraController.dispose();
     this.enemyManager.dispose();
+    disposeBugArmor();
     this.weaponSystem.dispose();
     this.particles.dispose();
     this.sceneManager.dispose();
@@ -263,6 +308,8 @@ export class GameEngine {
 
       const rawDt = (now - this.lastFrameTime) / 1000;
       this.lastFrameTime = now;
+      // 帧率统计使用实际耗时，避免物理步长的 50ms 上限掩盖低于 20 FPS 的卡顿。
+      this.updateFpsAndQuality(rawDt);
       const dt = Math.min(Math.max(rawDt, 0.001), 0.05);
       this.elapsedTotal += dt;
 
@@ -275,46 +322,87 @@ export class GameEngine {
     const store = useGameStore.getState();
     const phase = store.phase;
 
-    // Track FPS & adaptive mobile quality
-    this.updateFpsAndQuality(dt);
-
     // Always update camera orientation when in game view so looking around feels responsive
     if (phase === 'playing' || phase === 'paused') {
       this.cameraController.update(dt);
+      // 雷达投影和开火射线要读取同一帧的摄像机矩阵。
+      this.cameraController.camera.updateMatrixWorld();
       this.audio.updateListener(this.cameraController.camera);
     }
 
     if (phase === 'playing') {
-      // Countdown timer (paused in verification target mode if desired? Keep normal timer or let user play)
-      const prevSec = Math.ceil(this.timeRemaining);
-      this.timeRemaining = Math.max(0, this.timeRemaining - dt);
-      const nextSec = Math.ceil(this.timeRemaining);
+      // 连杀窗口只消耗战斗时间。暂停、后台和强化面板均不推进计时。
+      if (this.comboRemaining > 0) {
+        this.comboRemaining = Math.max(0, this.comboRemaining - dt);
+        if (this.comboRemaining === 0) useGameStore.setState({ combo: 0, comboRemaining: 0 });
+      }
+      // 无尽正计时与限时倒计时共用暂停时钟。
+      const endless = store.mode === 'endless';
+      const tick = endless ? Math.floor : Math.ceil;
+      const prevSec = tick(this.timeRemaining);
+      this.timeRemaining = endless ? this.timeRemaining + dt : Math.max(0, this.timeRemaining - dt);
+      const nextSec = tick(this.timeRemaining);
       if (nextSec !== prevSec) {
         store.updateHudMetrics({ timeRemaining: this.timeRemaining });
       }
 
-      if (this.timeRemaining <= 0 && !store.debugTargetMode) {
-        this.finishMatch(true);
+      if (!endless && this.timeRemaining <= 0) {
+        this.finishMatch(store.mode !== 'classic');
       } else {
-        const progress = 1 - this.timeRemaining / GAME_DURATION;
+        const duration = matchDuration(store);
+        // 每波提高刷怪密度，第九波起维持生存模式最高强度。
+        const progress = endless ? Math.min(1, (endlessWave(nextSec) - 1) / 8) : 1 - this.timeRemaining / duration;
+        const classicTime = store.mode === 'classic' ? duration - this.timeRemaining : null;
+        // 生存模式不清场，跨过第 20、40 秒时先停表，保留战场上正在攻击的敌人。
+        if ((endless || store.mode === 'survival') && nextSec !== prevSec &&
+            (nextSec === 20 || nextSec === 40)) {
+          this.openSupply(false);
+          return;
+        }
+        this.sceneManager.adaptLight(this.cameraBg.lighting(dt), dt, this.cameraBg.isActive());
 
         // Update enemies
-        const enemyEvents = this.enemyManager.update(dt, progress);
-        for (const sp of enemyEvents.spawnPositions) {
-          this.particles.spawnRift(sp);
-          this.audio.playEnemySpawn(sp);
+        const enemyEvents = this.enemyManager.update(dt, progress, classicTime);
+        const lord = this.enemyManager.lord;
+        if (lord && lord.body.state !== 'spawning') {
+          const boss = lord.status();
+          const last = store.boss;
+          if (!last || last.hp !== boss.hp || last.left !== boss.left || last.right !== boss.right || last.hint !== boss.hint) {
+            store.updateHudMetrics({ boss });
+          }
         }
-        for (const ap of enemyEvents.attackPositions) {
-          this.audio.playEnemyAttack(ap);
+        if (enemyEvents.clearRifts) this.particles.clearRifts();
+        for (const { position, giant } of enemyEvents.spawns) {
+          this.particles.spawnRift(position, giant);
+          this.audio.playEnemySpawn(position);
         }
-        if (enemyEvents.playerDamage > 0) {
-          this.applyPlayerDamage(enemyEvents.playerDamage);
+        // 经典模式先执行清场和裂隙切换，再停在补给或领主预警的起点。
+        if (enemyEvents.supply) {
+          store.updateSpatialAwareness([], []);
+          this.sceneManager.render(this.cameraController.camera);
+          this.openSupply(enemyEvents.supply === 'fixed');
+          return;
+        }
+        let damage = 0;
+        for (const attack of enemyEvents.attacks) {
+          this.audio.playEnemyAttack(attack.position);
+          if (useGameStore.getState().shieldActive) {
+            useGameStore.setState({ shieldActive: false });
+          } else {
+            damage += attack.damage;
+          }
+        }
+        if (damage > 0) {
+          this.applyPlayerDamage(damage);
+          // 本帧若已结算失败，不再执行自动射击或改写结算数据。
+          if (this.health <= 0) return;
         }
 
         // Update weapon
         const { shot, reloadStarted, reloadCompleted } = this.weaponSystem.update(
           dt,
-          this.enemyManager
+          this.enemyManager,
+          store
         );
         if (reloadStarted) {
           this.audio.playReload();
@@ -338,6 +426,8 @@ export class GameEngine {
         this.radarAccum += dt;
         if (this.radarAccum >= 0.066) {
           this.radarAccum = 0;
+          // 连杀进度跟随雷达刷新频率，避免为倒计时逐帧重绘 HUD。
+          if (this.comboRemaining > 0) useGameStore.setState({ comboRemaining: this.comboRemaining });
           const { blips, indicators } = this.radarSystem.compute(
             this.cameraController.camera,
             this.enemyManager.getEnemies()
@@ -346,6 +436,12 @@ export class GameEngine {
           store.pruneDamageNumbers(now);
         }
       }
+    }
+
+    // 只有活动画面需要视频折射，暂停保留位置和进度。
+    if (phase === 'playing' || phase === 'paused') {
+      const refract = store.refraction && this.sceneManager.getQuality() !== 'low';
+      this.particles.updateRifts(phase === 'paused' ? 0 : dt, refract ? this.cameraBg.riftTexture() : null);
     }
 
     // Throttled debug telemetry (~6 Hz)
@@ -370,58 +466,66 @@ export class GameEngine {
     }
   }
 
+  /** 弹药、后坐力和命中率按开火次数统计，额外弹道不增加射击次数。 */
   private handleShotOutcome(shot: ShotOutcome): void {
-    const store = useGameStore.getState();
-
-    if (shot.emptyClick) {
-      this.audio.playEmpty();
-      return;
-    }
-    if (!shot.fired) return;
-
-    this.shotsFired++;
     this.audio.playShoot();
     this.cameraController.addRecoil(0.014);
+    this.sceneManager.muzzleLight.position.copy(shot.muzzlePos);
     this.sceneManager.muzzleLight.intensity = 4.5;
-    this.particles.spawnBeam(shot.muzzlePos, shot.targetPos, shot.hit);
-
-    if (shot.hit && shot.enemy) {
-      this.shotsHit++;
-      this.audio.playHit(shot.isKill);
-      store.triggerHitMarker(shot.isKill);
-      store.pushDamageNumber({
-        value: shot.damage,
-        x: shot.screenX,
-        y: shot.screenY,
-        isCrit: shot.isCrit,
-      });
-
-      const sparkColor = shot.isCrit ? 0xfbbf24 : 0x38e8ff;
-      this.particles.spawnHitSparks(shot.targetPos, sparkColor);
-
-      if (shot.isKill) {
-        this.kills++;
-        this.score += shot.enemy.config.scoreValue;
-        const deathColor =
-          shot.enemy.type === 'eye'
-            ? 0xf43f5e
-            : shot.enemy.type === 'bug'
-              ? 0xc084fc
-              : 0x38e8ff;
-        this.particles.spawnDeathExplosion(shot.enemy.root.position, deathColor);
-        this.audio.playEnemyDeath(shot.enemy.root.position);
-      }
-    }
-
-    store.updateHudMetrics({
+    if (shot.missPoint) this.particles.spawnBeam(shot.muzzlePos, shot.missPoint, false);
+    useGameStore.setState(s => ({
       ammo: this.weaponSystem.getAmmo(),
       isReloading: this.weaponSystem.getIsReloading(),
       reloadProgress: this.weaponSystem.getReloadProgress(),
-      shotsFired: this.shotsFired,
-      shotsHit: this.shotsHit,
-      kills: this.kills,
-      score: this.score,
+      shotsFired: s.shotsFired + 1,
+      shotsHit: s.shotsHit + Number(shot.impacts.length > 0),
+    }));
+    this.resolveImpacts(shot.impacts, false);
+  }
+
+  /** 枪械和脉冲共用击杀流程，同一批次的击杀依次累计倍率，最后再判断胜利。 */
+  private resolveImpacts(impacts: Impact[], pulse: boolean): void {
+    if (!impacts.length) return;
+    const store = useGameStore.getState();
+    let { kills, score, combo, bestCombo, crits, pulseCharge } = store;
+    let victory = false;
+    for (const hit of impacts) {
+      const { enemy, point, isCrit, shieldHit } = hit;
+      if (!pulse) this.particles.spawnBeam(hit.origin, point, true);
+      if (isCrit) crits++;
+      // 闪电可能跳至屏外，背后目标不在准星附近投影伤害数字。
+      if (hit.visible) {
+        store.pushDamageNumber({ value: hit.damage, x: hit.screenX, y: hit.screenY, isCrit, shieldHit });
+      }
+      this.particles.spawnHitSparks(point, shieldHit ? 0x5dcfff : isCrit ? 0xfbbf24 : 0x38e8ff);
+
+      if (!hit.isKill) continue;
+      kills++;
+      if (store.mode !== 'training') {
+        discover(enemy.role === 'normal' ? enemy.type : enemy.role);
+        this.comboRemaining = COMBO_SECONDS;
+        combo++;
+        bestCombo = Math.max(bestCombo, combo);
+        if (!pulse) pulseCharge = Math.min(PULSE_COST, pulseCharge + 1);
+        this.health = Math.min(MAX_HEALTH, this.health + 5 * store.levels.drain);
+      }
+      score += Math.round(enemy.config.scoreValue * comboMultiplier(combo));
+      const color = enemy.type === 'eye' ? 0xf43f5e : enemy.type === 'bug' ? 0xc084fc : 0x38e8ff;
+      this.particles.spawnDeathExplosion(enemy.root.position, color);
+      this.audio.playEnemyDeath(enemy.root.position);
+      if (enemy.role === 'lord') victory = true;
+    }
+
+    const killed = kills > store.kills;
+    if (killed && store.killVibration) navigator.vibrate(24);
+    this.audio.playHit(killed);
+    store.triggerHitMarker(killed, crits > store.crits);
+    useGameStore.setState({
+      health: this.health, kills, score, combo, comboRemaining: this.comboRemaining,
+      bestCombo, crits, pulseCharge,
     });
+    // 六个方位全部清空即可提前完成训练。
+    if (victory || (store.mode === 'training' && kills === 6)) this.finishMatch(true);
   }
 
   private applyPlayerDamage(amount: number): void {
@@ -430,6 +534,7 @@ export class GameEngine {
     this.cameraController.addShake(0.085);
 
     const store = useGameStore.getState();
+    if (store.damageVibration) navigator.vibrate([45, 35, 45]);
     store.triggerDamageFlash();
     store.updateHudMetrics({ health: this.health });
 
@@ -445,10 +550,11 @@ export class GameEngine {
     store.updateHudMetrics({
       health: this.health,
       timeRemaining: this.timeRemaining,
-      score: this.score,
-      kills: this.kills,
-      shotsFired: this.shotsFired,
-      shotsHit: this.shotsHit,
+    });
+    // 最高分与最长生存时间独立更新。
+    useGameStore.setState({
+      records: { ...store.records, [store.mode]: Math.max(store.records[store.mode], store.score) },
+      longest: store.mode === 'endless' ? Math.max(store.longest, this.timeRemaining) : store.longest,
     });
     store.setPhase(victory ? 'victory' : 'defeat');
   }
@@ -481,7 +587,6 @@ export class GameEngine {
       current === 'high' ? 'medium' : current === 'medium' ? 'low' : null;
     if (!next) return;
     this.sceneManager.applyQuality(next);
-    this.enemyManager.setQuality(next);
     this.particles.setQuality(next);
   }
 

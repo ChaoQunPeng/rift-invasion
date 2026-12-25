@@ -38,7 +38,6 @@ export class DeviceOrientationController {
   private screenAngle = 0;
 
   private permissionStatus: PermissionStatus = 'prompt';
-  private smoothingSpeed = 20;
 
   constructor() {
     this.screenAngle = this.readScreenAngle();
@@ -125,6 +124,9 @@ export class DeviceOrientationController {
   public stop(): void {
     if (!this.enabled || typeof window === 'undefined') return;
     this.enabled = false;
+    // 再次进入 AR 时，以新收到的第一帧姿态为准，不能沿用离开前的朝向。
+    this.hasSignal = false;
+    this.calibrated = false;
     window.removeEventListener('deviceorientation', this.onDeviceOrientation, false);
     window.removeEventListener('orientationchange', this.onScreenOrientationChange, false);
     if (window.screen?.orientation) {
@@ -158,8 +160,10 @@ export class DeviceOrientationController {
 
     this.targetQuat.copy(this.calibQuat).multiply(this.rawQuat);
 
-    // Frame-rate independent exponential slerp: smooths sensor jitter without sluggish lag
-    const t = 1 - Math.exp(-this.smoothingSpeed * Math.min(dt, 0.1));
+    // 小于 0.5° 时抑制手抖，偏差达到 5° 时快速跟随。四元数夹角跨越北向仍连续。
+    const errorDeg = THREE.MathUtils.radToDeg(this.currentQuat.angleTo(this.targetQuat));
+    const followSpeed = THREE.MathUtils.lerp(14, 56, THREE.MathUtils.smoothstep(errorDeg, 0.5, 5));
+    const t = 1 - Math.exp(-followSpeed * Math.min(dt, 0.1));
     this.currentQuat.slerp(this.targetQuat, t);
     outQuaternion.copy(this.currentQuat);
     return true;
@@ -179,7 +183,13 @@ export class DeviceOrientationController {
   }
 
   private readonly onScreenOrientationChange = (): void => {
-    this.screenAngle = this.readScreenAngle();
+    // 横竖屏切换只更新屏幕补偿，不把 90° 的布局变化当作玩家转身。
+    const angle = this.readScreenAngle();
+    const delta = THREE.MathUtils.degToRad(this.screenAngle - angle);
+    this.screenAngle = angle;
+    this.q0.setFromAxisAngle(ZEE, delta);
+    this.rawQuat.multiply(this.q0);
+    this.currentQuat.multiply(this.q0);
   };
 
   private readonly onDeviceOrientation = (event: DeviceOrientationEvent): void => {

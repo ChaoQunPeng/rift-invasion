@@ -7,6 +7,12 @@ import { CameraBackground } from './CameraBackground';
 import { CameraController } from './CameraController';
 import { EnemyManager } from './EnemyManager';
 import { ParticleSystem } from './ParticleSystem';
+import {
+  getViewportAspect,
+  onViewportResize,
+  onVisibilityChange,
+  vibrate,
+} from './PlatformAdapter';
 import { RadarSystem } from './RadarSystem';
 import { SceneManager } from './SceneManager';
 import { COMBO_SECONDS, comboMultiplier, offerUpgrades, PULSE_COST, type Upgrade } from './Progression';
@@ -39,15 +45,18 @@ export class GameEngine {
 
   // Throttlers & adaptive FPS monitor
   private radarAccum = 0;
+  private reloadHudAccum = 0;
   private telemetryAccum = 0;
   private fpsFrames = 0;
   private fpsAccum = 0;
   private currentFps = 60;
   private lowFpsDuration = 0;
+  private readonly unbindResize: () => void;
+  private readonly unbindVisibility: () => void;
 
   constructor() {
     this.sceneManager = new SceneManager();
-    this.cameraController = new CameraController(window.innerWidth / Math.max(1, window.innerHeight));
+    this.cameraController = new CameraController(getViewportAspect());
     this.sceneManager.scene.add(this.cameraController.camera);
 
     this.cameraBg = new CameraBackground();
@@ -57,8 +66,8 @@ export class GameEngine {
     this.radarSystem = new RadarSystem();
     this.audio = new AudioManager();
 
-    window.addEventListener('resize', this.onResize);
-    document.addEventListener('visibilitychange', this.onVisibilityChange);
+    this.unbindResize = onViewportResize(this.onResize);
+    this.unbindVisibility = onVisibilityChange(this.onVisibilityChange);
   }
 
   public mount(canvasContainer: HTMLElement, videoElement: HTMLVideoElement | null): void {
@@ -157,8 +166,9 @@ export class GameEngine {
     this.comboRemaining = 0;
 
     this.enemyManager.reset();
-    this.weaponSystem.reset(store.weapon, store.violet ? 0xbb86ff : store.gold ? 0xffbb33 : 0x0f172a);
+    this.weaponSystem.reset(store.violet ? 0xbb86ff : store.gold ? 0xffbb33 : 0x0f172a);
     this.weaponSystem.setInfiniteAmmo(store.debugNoReload);
+    this.reloadHudAccum = 0;
     this.particles.clear();
     this.cameraController.recalibrate();
 
@@ -198,6 +208,7 @@ export class GameEngine {
   public releasePulse(): void {
     const store = useGameStore.getState();
     if (store.phase !== 'playing' || store.mode === 'training' || store.pulseCharge < PULSE_COST) return;
+    this.audio.playPulse();
     useGameStore.setState({ pulseCharge: 0, pulseAt: performance.now() });
     this.resolveImpacts(this.weaponSystem.pulse(this.enemyManager.getEnemies()), true);
   }
@@ -272,6 +283,7 @@ export class GameEngine {
     if (useGameStore.getState().phase !== 'playing') return;
     this.audio.unlock();
     if (this.weaponSystem.startReload()) {
+      this.reloadHudAccum = 0;
       this.audio.playReload();
       useGameStore.getState().updateHudMetrics({
         isReloading: true,
@@ -286,8 +298,8 @@ export class GameEngine {
       cancelAnimationFrame(this.rafId);
       this.rafId = null;
     }
-    window.removeEventListener('resize', this.onResize);
-    document.removeEventListener('visibilitychange', this.onVisibilityChange);
+    this.unbindResize();
+    this.unbindVisibility();
 
     this.cameraBg.dispose();
     this.cameraController.dispose();
@@ -383,11 +395,18 @@ export class GameEngine {
           this.openSupply(enemyEvents.supply === 'fixed');
           return;
         }
+        if (enemyEvents.bossPhasePos) {
+          this.audio.playBossPhase(enemyEvents.bossPhasePos);
+        }
+        if (enemyEvents.laserWarningPos) {
+          this.audio.playLaserWarning(enemyEvents.laserWarningPos);
+        }
         let damage = 0;
         for (const attack of enemyEvents.attacks) {
           this.audio.playEnemyAttack(attack.position);
           if (useGameStore.getState().shieldActive) {
             useGameStore.setState({ shieldActive: false });
+            this.audio.playShieldHit(true);
           } else {
             damage += attack.damage;
           }
@@ -405,17 +424,30 @@ export class GameEngine {
           store
         );
         if (reloadStarted) {
+          this.reloadHudAccum = 0;
           this.audio.playReload();
         }
         if (shot) {
           this.handleShotOutcome(shot);
         }
-        if (reloadCompleted || this.weaponSystem.getIsReloading()) {
+        // 换弹进度按 ~15Hz 节流同步给 HUD，避免逐帧触发 React 重渲染。
+        if (reloadCompleted) {
+          this.reloadHudAccum = 0;
           store.updateHudMetrics({
             ammo: this.weaponSystem.getAmmo(),
-            isReloading: this.weaponSystem.getIsReloading(),
-            reloadProgress: this.weaponSystem.getReloadProgress(),
+            isReloading: false,
+            reloadProgress: 0,
           });
+        } else if (this.weaponSystem.getIsReloading()) {
+          this.reloadHudAccum += dt;
+          if (reloadStarted || this.reloadHudAccum >= 0.066) {
+            this.reloadHudAccum = 0;
+            store.updateHudMetrics({
+              ammo: this.weaponSystem.getAmmo(),
+              isReloading: true,
+              reloadProgress: this.weaponSystem.getReloadProgress(),
+            });
+          }
         }
 
         // Update VFX & ambient dust
@@ -441,7 +473,7 @@ export class GameEngine {
     // 只有活动画面需要视频折射，暂停保留位置和进度。
     if (phase === 'playing' || phase === 'paused') {
       const refract = store.refraction && this.sceneManager.getQuality() !== 'low';
-      this.particles.updateRifts(phase === 'paused' ? 0 : dt, refract ? this.cameraBg.riftTexture() : null);
+      this.particles.updateRifts(phase === 'paused' ? 0 : dt, refract ? this.cameraBg.riftFeed() : null);
     }
 
     // Throttled debug telemetry (~6 Hz)
@@ -489,10 +521,14 @@ export class GameEngine {
     const store = useGameStore.getState();
     let { kills, score, combo, bestCombo, crits, pulseCharge } = store;
     let victory = false;
+    let shieldBroken = false;
+    let shieldAbsorbed = false;
     for (const hit of impacts) {
       const { enemy, point, isCrit, shieldHit } = hit;
       if (!pulse) this.particles.spawnBeam(hit.origin, point, true);
       if (isCrit) crits++;
+      if (shieldHit === 'break') shieldBroken = true;
+      else if (shieldHit === 'absorb') shieldAbsorbed = true;
       // 闪电可能跳至屏外，背后目标不在准星附近投影伤害数字。
       if (hit.visible) {
         store.pushDamageNumber({ value: hit.damage, x: hit.screenX, y: hit.screenY, isCrit, shieldHit });
@@ -517,9 +553,12 @@ export class GameEngine {
     }
 
     const killed = kills > store.kills;
-    if (killed && store.killVibration) navigator.vibrate(24);
-    this.audio.playHit(killed);
-    store.triggerHitMarker(killed, crits > store.crits);
+    const hasCrit = crits > store.crits;
+    if (killed && store.killVibration) vibrate(24);
+    if (shieldBroken) this.audio.playShieldHit(true);
+    else if (shieldAbsorbed) this.audio.playShieldHit(false);
+    this.audio.playHit(killed, hasCrit);
+    store.triggerHitMarker(killed, hasCrit);
     useGameStore.setState({
       health: this.health, kills, score, combo, comboRemaining: this.comboRemaining,
       bestCombo, crits, pulseCharge,
@@ -534,7 +573,7 @@ export class GameEngine {
     this.cameraController.addShake(0.085);
 
     const store = useGameStore.getState();
-    if (store.damageVibration) navigator.vibrate([45, 35, 45]);
+    if (store.damageVibration) vibrate([45, 35, 45]);
     store.triggerDamageFlash();
     store.updateHudMetrics({ health: this.health });
 
@@ -595,8 +634,8 @@ export class GameEngine {
     this.cameraController.setAspect(aspect);
   };
 
-  private readonly onVisibilityChange = (): void => {
-    if (document.hidden && useGameStore.getState().phase === 'playing') {
+  private readonly onVisibilityChange = (hidden: boolean): void => {
+    if (hidden && useGameStore.getState().phase === 'playing') {
       this.pause();
     }
   };

@@ -21,7 +21,7 @@ export function offerUpgrades(levels: Levels, fixed: boolean): Upgrade[] {
   if (fixed) return ['haste', 'power', 'shield'];
   const pool = (Object.keys(upgrades) as Upgrade[]).filter(key => levels[key] < upgrades[key].max);
   const choices: Upgrade[] = [];
-  while (choices.length < 3) {
+  while (choices.length < 3 && pool.length > 0) {
     const index = Math.floor(Math.random() * pool.length);
     choices.push(pool.splice(index, 1)[0]);
   }

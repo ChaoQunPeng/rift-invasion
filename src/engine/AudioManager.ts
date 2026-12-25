@@ -7,6 +7,7 @@ import * as THREE from 'three';
 export class AudioManager {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
+  private noiseBuffer: AudioBuffer | null = null;
   private muted = false;
 
   private readonly forwardVec = new THREE.Vector3();
@@ -148,7 +149,7 @@ export class AudioManager {
     osc.stop(now + 0.46);
   }
 
-  public playHit(isKill: boolean): void {
+  public playHit(isKill: boolean, isCrit = false): void {
     if (!this.ensureReady()) return;
     const ctx = this.ctx!;
     const now = ctx.currentTime;
@@ -166,6 +167,171 @@ export class AudioManager {
     gain.connect(this.masterGain!);
     osc.start(now);
     osc.stop(now + 0.085);
+
+    // 暴击叠加清脆高频泛音，与普通命中区分开。
+    if (isCrit) {
+      const ping = ctx.createOscillator();
+      const pingGain = ctx.createGain();
+      ping.type = 'sine';
+      ping.frequency.setValueAtTime(1560, now);
+      ping.frequency.exponentialRampToValueAtTime(2340, now + 0.09);
+      pingGain.gain.setValueAtTime(0.2, now);
+      pingGain.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
+      ping.connect(pingGain);
+      pingGain.connect(this.masterGain!);
+      ping.start(now);
+      ping.stop(now + 0.105);
+    }
+  }
+
+  /** 护盾受击弹开音与破盾清脆碎裂音。 */
+  public playShieldHit(broken: boolean): void {
+    if (!this.ensureReady()) return;
+    const ctx = this.ctx!;
+    const now = ctx.currentTime;
+
+    if (!broken) {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(760, now);
+      osc.frequency.exponentialRampToValueAtTime(520, now + 0.07);
+      gain.gain.setValueAtTime(0.18, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.075);
+      osc.connect(gain);
+      gain.connect(this.masterGain!);
+      osc.start(now);
+      osc.stop(now + 0.08);
+      return;
+    }
+
+    // 破盾：三层错落晶碎高音 + 短带通噪声冲击
+    const shards = [2400, 1850, 3100];
+    shards.forEach((freq, i) => {
+      const t = now + i * 0.025;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, t);
+      osc.frequency.exponentialRampToValueAtTime(freq * 0.42, t + 0.14);
+      gain.gain.setValueAtTime(0.18, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.15);
+      osc.connect(gain);
+      gain.connect(this.masterGain!);
+      osc.start(t);
+      osc.stop(t + 0.16);
+    });
+
+    const noise = ctx.createBufferSource();
+    noise.buffer = this.getNoiseBuffer(ctx);
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(3200, now);
+    filter.Q.value = 1.6;
+    const nGain = ctx.createGain();
+    nGain.gain.setValueAtTime(0.22, now);
+    nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+    noise.connect(filter);
+    filter.connect(nGain);
+    nGain.connect(this.masterGain!);
+    noise.start(now);
+    noise.stop(now + 0.17);
+  }
+
+  /** 全屏脉冲释放冲击波音效。 */
+  public playPulse(): void {
+    if (!this.ensureReady()) return;
+    const ctx = this.ctx!;
+    const now = ctx.currentTime;
+
+    const sub = ctx.createOscillator();
+    const subFilter = ctx.createBiquadFilter();
+    const subGain = ctx.createGain();
+    sub.type = 'sawtooth';
+    sub.frequency.setValueAtTime(160, now);
+    sub.frequency.exponentialRampToValueAtTime(34, now + 0.42);
+    subFilter.type = 'lowpass';
+    subFilter.frequency.setValueAtTime(1600, now);
+    subFilter.frequency.exponentialRampToValueAtTime(180, now + 0.42);
+    subGain.gain.setValueAtTime(0.36, now);
+    subGain.gain.exponentialRampToValueAtTime(0.001, now + 0.45);
+    sub.connect(subFilter);
+    subFilter.connect(subGain);
+    subGain.connect(this.masterGain!);
+    sub.start(now);
+    sub.stop(now + 0.46);
+
+    const sweep = ctx.createOscillator();
+    const sweepGain = ctx.createGain();
+    sweep.type = 'triangle';
+    sweep.frequency.setValueAtTime(1800, now);
+    sweep.frequency.exponentialRampToValueAtTime(190, now + 0.36);
+    sweepGain.gain.setValueAtTime(0.2, now);
+    sweepGain.gain.exponentialRampToValueAtTime(0.001, now + 0.38);
+    sweep.connect(sweepGain);
+    sweepGain.connect(this.masterGain!);
+    sweep.start(now);
+    sweep.stop(now + 0.39);
+  }
+
+  /** 裂隙领主转阶段低频空间共鸣。 */
+  public playBossPhase(worldPos: THREE.Vector3): void {
+    if (!this.ensureReady()) return;
+    const ctx = this.ctx!;
+    const now = ctx.currentTime;
+    const panner = this.createPanner(worldPos);
+    panner.connect(this.masterGain!);
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(320, now);
+    filter.frequency.exponentialRampToValueAtTime(1350, now + 0.24);
+    filter.frequency.exponentialRampToValueAtTime(280, now + 0.56);
+    filter.connect(panner);
+
+    for (const detune of [-4, 4]) {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(112 + detune, now);
+      osc.frequency.exponentialRampToValueAtTime(168 + detune, now + 0.26);
+      osc.frequency.exponentialRampToValueAtTime(92, now + 0.56);
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(0.22, now + 0.08);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.58);
+      osc.connect(gain);
+      gain.connect(filter);
+      osc.start(now);
+      osc.stop(now + 0.6);
+    }
+  }
+
+  /** 裂隙领主激光扫射前的双脉冲空间警示音。 */
+  public playLaserWarning(worldPos: THREE.Vector3): void {
+    if (!this.ensureReady()) return;
+    const ctx = this.ctx!;
+    const now = ctx.currentTime;
+    const panner = this.createPanner(worldPos);
+    panner.connect(this.masterGain!);
+
+    const beeps: [number, number, number][] = [
+      [0, 880, 1280],
+      [0.12, 1100, 1660],
+    ];
+    for (const [offset, startFreq, endFreq] of beeps) {
+      const t = now + offset;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'square';
+      osc.frequency.setValueAtTime(startFreq, t);
+      osc.frequency.exponentialRampToValueAtTime(endFreq, t + 0.08);
+      gain.gain.setValueAtTime(0.14, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.09);
+      osc.connect(gain);
+      gain.connect(panner);
+      osc.start(t);
+      osc.stop(t + 0.095);
+    }
   }
 
   public playEnemySpawn(worldPos: THREE.Vector3): void {
@@ -290,7 +456,20 @@ export class AudioManager {
       this.ctx.close().catch(() => {});
       this.ctx = null;
       this.masterGain = null;
+      this.noiseBuffer = null;
     }
+  }
+
+  private getNoiseBuffer(ctx: AudioContext): AudioBuffer {
+    if (this.noiseBuffer) return this.noiseBuffer;
+    const length = Math.floor(ctx.sampleRate * 0.2);
+    const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < length; i++) {
+      data[i] = Math.random() * 2 - 1;
+    }
+    this.noiseBuffer = buffer;
+    return buffer;
   }
 
   private ensureReady(): boolean {

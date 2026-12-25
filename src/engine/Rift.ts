@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { RiftFeed } from './CameraBackground';
 import { WARNING_DURATION } from './Waves';
 
 /** 世界坐标固定的裂隙。五个阶段由局内时钟控制，低画质只保留发光轮廓与底色。 */
@@ -75,19 +76,17 @@ export class Rift {
   }
 
   /** 最后约三成时间用于收缩和消散，巨型门要覆盖完整的领主预警。 */
-  update(dt: number, low: boolean, texture: THREE.VideoTexture | null): boolean {
+  update(dt: number, low: boolean, feed: RiftFeed | null): boolean {
     this.age += dt;
     const u = this.material.uniforms;
     u.time.value = this.age;
     u.opening.value = this.age / (this.duration * .4);
     u.closing.value = 1 - (this.duration - this.age) / Math.min(1, this.duration * .3);
     u.low.value = low;
-    u.distort.value = !!texture;
-    u.feed.value = texture;
-    if (texture) {
-      const video = texture.image as HTMLVideoElement;
-      const ratio = (video.clientWidth / video.clientHeight) / (video.videoWidth / video.videoHeight);
-      u.crop.value.set(Math.min(1, ratio), Math.min(1, 1 / ratio));
+    u.distort.value = !!feed;
+    u.feed.value = feed ? feed.texture : null;
+    if (feed) {
+      u.crop.value.set(feed.cropX, feed.cropY);
     }
     return this.age >= this.duration;
   }

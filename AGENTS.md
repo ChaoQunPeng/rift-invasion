@@ -23,6 +23,7 @@
   - 陀螺仪/方向传感器：`src/engine/DeviceOrientationController.ts`（未来小程序替换为 `wx.startDeviceMotionListening` / `tt.startDeviceMotionListening`）
   - 音频引擎：`src/engine/AudioManager.ts`（未来小程序替换为 `wx.createWebAudioContext` / `tt.createWebAudioContext`）
   - 渲染器挂载与输入绑定：`src/engine/SceneManager.ts`、`src/engine/CameraController.ts`
+  - 存储、震动、视口与生命周期：`src/engine/PlatformAdapter.ts`（未来小程序替换为 `wx.getStorageSync` / `wx.vibrateShort` / `wx.onHide` 等）
 
 ### 3. UI 保持极简、纯数据驱动，便于迁移至 WXML / TTML
 - HUD 与弹窗仅依赖 `GameState` 的扁平字段，不引入重型桌面 UI 组件库或依赖复杂 DOM API 的第三方动效库。

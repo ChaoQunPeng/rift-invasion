@@ -1001,6 +1001,7 @@ body,
 
 .ammo-fill.reloading {
   background: linear-gradient(90deg, #9333ea, #c084fc);
+  transition: width 70ms linear;
 }
 
 .ammo-hint {

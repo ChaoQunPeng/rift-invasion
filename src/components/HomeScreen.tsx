@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { supportsVibration } from '../engine/PlatformAdapter';
 import { bestiary, endlessWave, type Species, useGameStore } from '../state/GameState';
 import type { ControlMode, PermissionStatus } from '../types/game';
 
@@ -18,7 +19,6 @@ const STATUS_LABELS: Record<PermissionStatus, { text: string; tone: string }> = 
 export const HomeScreen: React.FC<HomeScreenProps> = ({ onStart }) => {
   const mode = useGameStore(s => s.mode);
   // 首页只展示当前玩法的个人纪录，图鉴和涂装跨模式共享。
-  const weapon = useGameStore(s => s.weapon);
   const record = useGameStore(s => s.records[s.mode]);
   const longest = useGameStore(s => s.longest);
   const discovered = useGameStore(s => s.discovered);
@@ -82,12 +82,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onStart }) => {
             <button type="button" aria-pressed={mode === 'endless'} onClick={() => useGameStore.setState({ mode: 'endless' })}>挑战 · 无尽生存</button>
           </div>
           <p>最高分 {record}{mode === 'endless' && longest > 0 && ` · 最长 ${longest.toFixed(1)} 秒 · 第 ${endlessWave(longest)} 波`}</p>
-          <div>
-            <button type="button" aria-pressed={weapon === 'rifle'} onClick={() => useGameStore.setState({ weapon: 'rifle' })}>脉冲步枪</button>
-            <button type="button" aria-pressed={weapon === 'shotgun'} onClick={() => useGameStore.setState({ weapon: 'shotgun' })}>霰弹枪</button>
-          </div>
-          <p>{weapon === 'rifle' ? '精准连射 · 30 发 · 换弹 1.35 秒' : '七弹散射 · 6 发 · 换弹 1.9 秒'}</p>
-          {'vibrate' in navigator && (
+          {supportsVibration() && (
             <>
               <label>
                 <input type="checkbox" checked={damageVibration} onChange={e => useGameStore.setState({ damageVibration: e.target.checked })} />

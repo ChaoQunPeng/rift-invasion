@@ -41,7 +41,6 @@ export const HUD: React.FC<HUDProps> = ({
   const pulseAt = useGameStore(s => s.pulseAt);
   const targetMode = useGameStore(s => s.mode === 'training');
   const endless = useGameStore(s => s.mode === 'endless');
-  const weaponName = useGameStore(s => s.weapon === 'shotgun' ? '霰弹枪' : '脉冲步枪');
   const charged = pulseCharge === PULSE_COST;
   const radarBlips = useGameStore((s) => s.radarBlips);
   const edgeIndicators = useGameStore((s) => s.edgeIndicators);
@@ -95,7 +94,7 @@ export const HUD: React.FC<HUDProps> = ({
   const isLowHealth = healthPct <= 30;
   const isLowTime = !endless && seconds <= 10;
   // 弹药栏显示本局已开启的射击选项，换弹期间优先显示进度。
-  const fireMode = autoFire ? (aimAssist ? '自动 · 辅助' : '自动射击') : (aimAssist ? '辅助瞄准' : weaponName);
+  const fireMode = autoFire ? (aimAssist ? '自动 · 辅助' : '自动射击') : (aimAssist ? '辅助瞄准' : '脉冲步枪');
 
   return (
     <div className="hud-root">

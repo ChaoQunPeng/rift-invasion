@@ -1,3 +1,4 @@
+import { readStorage, writeStorage } from '../engine/PlatformAdapter';
 import { CLASSIC_DURATION, type BossStatus } from '../engine/Waves';
 import { emptyLevels, type Upgrade } from '../engine/Progression';
 import { create } from 'zustand';
@@ -19,8 +20,6 @@ export const MAGAZINE_SIZE = 30;
 
 export type MatchMode = 'survival' | 'classic' | 'training' | 'endless';
 
-export type Weapon = 'rifle' | 'shotgun';
-export const magazines = { rifle: MAGAZINE_SIZE, shotgun: 6 };
 export const bestiary = {
   eye: '浮空眼 · 瞄准中心暴击', bug: '异虫 · 优先拦截近身突袭',
   crystal: '晶体 · 先击破护盾', elite: '精英 · 留意连续攻击',
@@ -40,7 +39,6 @@ export function matchDuration({ mode }: Pick<GameStore, 'mode'>) {
 // 只持久化玩家主动选择的偏好和长期进度，战斗对象与权限留在内存。
 const defaults = {
   mode: 'survival' as MatchMode,
-  weapon: 'rifle' as Weapon,
   controlMode: 'ar' as ControlMode,
   useCameraInDesktop: false,
   damageVibration: false,
@@ -56,7 +54,48 @@ const defaults = {
   violet: false,
 };
 const saveKey = 'rift-invasion.v1';
-const profile: typeof defaults = { ...defaults, ...JSON.parse(localStorage.getItem(saveKey) ?? '{}') };
+
+/** 解析并容错合并存档字符串，防止损坏数据、旧版残留字段或新增模式字段导致崩溃。 */
+export function parseProfile(raw: string | null): typeof defaults {
+  if (!raw) return { ...defaults, records: { ...defaults.records }, discovered: [] };
+  try {
+    const parsed = JSON.parse(raw) as Partial<typeof defaults> | null;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return { ...defaults, records: { ...defaults.records }, discovered: [] };
+    }
+    const validModes: MatchMode[] = ['survival', 'classic', 'training', 'endless'];
+    const validSpecies = new Set(Object.keys(bestiary) as Species[]);
+    const records = { ...defaults.records };
+    if (parsed.records && typeof parsed.records === 'object') {
+      for (const m of validModes) {
+        const val = parsed.records[m];
+        if (typeof val === 'number' && Number.isFinite(val) && val >= 0) records[m] = val;
+      }
+    }
+    return {
+      mode: validModes.includes(parsed.mode as MatchMode) ? (parsed.mode as MatchMode) : defaults.mode,
+      controlMode: parsed.controlMode === 'desktop' ? 'desktop' : 'ar',
+      useCameraInDesktop: Boolean(parsed.useCameraInDesktop),
+      damageVibration: Boolean(parsed.damageVibration),
+      killVibration: Boolean(parsed.killVibration),
+      refraction: Boolean(parsed.refraction),
+      detailedBug: Boolean(parsed.detailedBug),
+      aimAssist: Boolean(parsed.aimAssist),
+      autoFire: Boolean(parsed.autoFire),
+      records,
+      longest: typeof parsed.longest === 'number' && Number.isFinite(parsed.longest) && parsed.longest >= 0 ? parsed.longest : 0,
+      discovered: Array.isArray(parsed.discovered)
+        ? parsed.discovered.filter((s): s is Species => validSpecies.has(s as Species))
+        : [],
+      gold: Boolean(parsed.gold),
+      violet: Boolean(parsed.violet),
+    };
+  } catch {
+    return { ...defaults, records: { ...defaults.records }, discovered: [] };
+  }
+}
+
+const profile: typeof defaults = parseProfile(readStorage(saveKey));
 
 // 强化、护盾和战绩只属于当前对局。选择时创建新层数对象，不修改初始值。
 const initialCombat = {
@@ -216,8 +255,8 @@ export const useGameStore = create<GameStore>((set, get) => ({
       maxHealth: MAX_HEALTH,
       timeRemaining: matchDuration(get()),
       boss: null,
-      ammo: magazines[get().weapon],
-      maxAmmo: magazines[get().weapon],
+      ammo: MAGAZINE_SIZE,
+      maxAmmo: MAGAZINE_SIZE,
       isReloading: false,
       reloadProgress: 0,
       ...initialCombat,
@@ -282,7 +321,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
 const keys = Object.keys(defaults) as (keyof typeof defaults)[];
 useGameStore.subscribe((state, previous) => {
   if (keys.some(key => state[key] !== previous[key])) {
-    localStorage.setItem(saveKey, JSON.stringify(Object.fromEntries(keys.map(key => [key, state[key]]))));
+    writeStorage(saveKey, JSON.stringify(Object.fromEntries(keys.map(key => [key, state[key]]))));
   }
 });
 

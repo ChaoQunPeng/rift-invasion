@@ -1,3 +1,4 @@
+import type { RiftFeed } from './CameraBackground';
 import { Rift } from './Rift';
 import * as THREE from 'three';
 import type { QualityLevel } from '../types/game';
@@ -69,10 +70,10 @@ export class ParticleSystem {
   }
 
   /** 转屏或暂停时继续更新视频裁剪，传入零步长冻结裂隙生命周期。 */
-  public updateRifts(dt: number, texture: THREE.VideoTexture | null): void {
+  public updateRifts(dt: number, feed: RiftFeed | null): void {
     for (let i = this.rifts.length - 1; i >= 0; i--) {
       const rift = this.rifts[i];
-      if (rift.update(dt, this.quality === 'low', texture)) {
+      if (rift.update(dt, this.quality === 'low', feed)) {
         this.spawnHitSparks(rift.mesh.position, 0xb67dff);
         rift.dispose();
         this.rifts.splice(i, 1);

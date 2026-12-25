@@ -5,6 +5,12 @@ import type { BossStatus } from './Waves';
 const phases = ['能量弹', '异虫召唤', '激光扫射', '瞄准金色弱点'];
 const attackPeriod = 2.4;
 
+export interface LordTickResult {
+  damage: number;
+  phaseChanged: boolean;
+  laserWarning: boolean;
+}
+
 /** 三个受击区域复用怪物的伤害与死亡流程。外圈甲片只作装饰，不拦截子弹。 */
 export class Lord {
   readonly body = new Enemy('eye', new THREE.Vector3(0, 0, -12), 1, true, 'lord');
@@ -43,16 +49,20 @@ export class Lord {
   }
 
   /** 先击破两侧核心。主体每损失四分之一生命切换一次，召唤只在进入阶段时发生。 */
-  update(dt: number, summon: () => void): number {
+  update(dt: number, summon: () => void): LordTickResult {
     const body = this.body;
-    if (body.state === 'spawning') return 0;
+    if (body.state === 'spawning') {
+      return { damage: 0, phaseChanged: false, laserWarning: false };
+    }
     body.locked = this.cores.some(core => core.isAlive());
     // 冰冻延缓领主攻击计时，血量阶段仍按实际伤害切换。
     if (body.frozenFor > 0) dt = 0;
     const ratio = body.health / body.maxHealth;
+    let phaseChanged = false;
     if (this.phase < 3 && ratio <= 1 - (this.phase + 1) * 0.25) {
       this.phase++;
       this.timer = 0;
+      phaseChanged = true;
       if (this.phase === 1) summon();
       body.exposed = this.phase === 3;
     }
@@ -65,22 +75,25 @@ export class Lord {
 
     const previous = this.timer;
     this.timer = (previous + dt) % attackPeriod;
+    let damage = 0;
+    let laserWarning = false;
     if (this.phase === 0) {
       // 能量弹沿弧线飞向玩家，临近镜头时淡出，避免遮挡瞄准。
       const t = this.timer / attackPeriod;
       this.bolt.position.set(0, Math.sin(t * Math.PI) * 0.8, 0.8 + t * 4.35);
       this.bolt.material.opacity = 1 - THREE.MathUtils.smoothstep(t, 0.72, 1);
       body.lordAttackIn = attackPeriod - this.timer;
-      return this.timer < previous ? 8 : 0;
-    }
-    if (this.phase === 2) {
-      // 光束从左向右扫过视野中心，每次越过中心只结算一次。
+      if (this.timer < previous) damage = 8;
+    } else if (this.phase === 2) {
+      // 光束从左向右扫过视野中心，越过中心前 0.7 秒发出警示，每次越过中心只结算一次。
       const middle = attackPeriod / 2;
+      const warnAt = middle - 0.7;
       this.laser.position.set((this.timer - middle) * 2, 0, 1.4);
       body.lordAttackIn = (middle - this.timer + attackPeriod) % attackPeriod;
-      return previous < middle && this.timer >= middle ? 12 : 0;
+      if (previous < warnAt && this.timer >= warnAt) laserWarning = true;
+      if (previous < middle && this.timer >= middle) damage = 12;
     }
-    return 0;
+    return { damage, phaseChanged, laserWarning };
   }
 
   /** 双核数值独立显示，破坏一侧后明确指向另一侧。 */

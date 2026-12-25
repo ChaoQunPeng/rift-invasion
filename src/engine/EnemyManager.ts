@@ -10,6 +10,8 @@ export interface EnemyUpdateEvents {
   supply?: 'fixed' | 'random';
   spawns: { position: THREE.Vector3; giant: boolean }[];
   clearRifts: boolean;
+  bossPhasePos?: THREE.Vector3;
+  laserWarningPos?: THREE.Vector3;
 }
 
 /**
@@ -168,15 +170,21 @@ export class EnemyManager {
     }
 
     if (this.lord) {
-      const damage = this.lord.update(enemyDt, () => {
+      const lordResult = this.lord.update(enemyDt, () => {
         for (const x of [-4,4]) {
           const pos = new THREE.Vector3(x,0,-10);
           this.spawn('bug', pos, 1);
           events.spawns.push({ position: pos, giant: false });
         }
       });
-      if (damage) {
-        events.attacks.push({ position: this.lord.body.root.position, damage });
+      if (lordResult.phaseChanged) {
+        events.bossPhasePos = this.lord.body.root.position;
+      }
+      if (lordResult.laserWarning) {
+        events.laserWarningPos = this.lord.body.root.position;
+      }
+      if (lordResult.damage) {
+        events.attacks.push({ position: this.lord.body.root.position, damage: lordResult.damage });
       }
     }
     return events;

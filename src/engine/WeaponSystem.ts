@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { MAGAZINE_SIZE, magazines, type Weapon } from '../state/GameState';
+import { MAGAZINE_SIZE } from '../state/GameState';
 import type { Levels } from './Progression';
 import type { Enemy } from './Enemy';
 import type { EnemyManager } from './EnemyManager';
@@ -42,17 +42,16 @@ export class WeaponSystem {
   private readonly muzzleFlashMesh: THREE.Mesh;
   private readonly energyRailMat: THREE.MeshStandardMaterial;
 
-  private shotgun = false;
   private readonly bodyMat: THREE.MeshStandardMaterial;
   private ammo = MAGAZINE_SIZE;
   private maxAmmo = MAGAZINE_SIZE;
   private infiniteAmmo = false;
   private isReloading = false;
   private reloadTimer = 0;
-  private reloadDuration = 1.35;
+  private readonly reloadDuration = 1.35;
 
   private fireCooldown = 0;
-  private fireInterval = 0.135;
+  private readonly fireInterval = 0.135;
   private triggerHeld = false;
 
   // Visual recoil & flash state
@@ -64,6 +63,7 @@ export class WeaponSystem {
   private readonly muzzleWorld = new THREE.Vector3();
   private readonly targetWorld = new THREE.Vector3();
   private readonly assistPoint = new THREE.Vector3();
+  private readonly missPoint = new THREE.Vector3();
   private readonly hits: THREE.Intersection[] = [];
   private readonly projVec = new THREE.Vector3();
 
@@ -174,13 +174,9 @@ export class WeaponSystem {
     return true;
   }
 
-  /** 开局装备选定武器和已解锁涂装，局内强化独立计算。 */
-  public reset(weapon: Weapon, color: number): void {
-    this.shotgun = weapon === 'shotgun';
-    this.maxAmmo = magazines[weapon];
-    this.reloadDuration = this.shotgun ? 1.9 : 1.35;
-    this.fireInterval = this.shotgun ? 0.65 : 0.135;
-    this.weaponGroup.scale.set(this.shotgun ? 1.35 : 1, 1, this.shotgun ? 0.82 : 1);
+  /** 开局装备脉冲步枪和已解锁涂装，局内强化独立计算。 */
+  public reset(color: number): void {
+    this.maxAmmo = MAGAZINE_SIZE;
     this.bodyMat.color.setHex(color);
     this.ammo = this.maxAmmo;
     this.isReloading = false;
@@ -346,46 +342,27 @@ export class WeaponSystem {
 
     const muzzlePos = this.muzzleWorld.clone();
     const impacts: Impact[] = [];
-    // 中心弹沿用辅助修正，外围六弹按相机局部方向均匀散布。整枪只扣一次弹。
     const ray = this.raycaster.ray;
-    const forward = ray.direction.clone();
-    const grouped = new Map<Enemy, { point: THREE.Vector3; count: number; crit: boolean }>();
-    for (let i = 0; i < (this.shotgun ? 7 : 1); i++) {
-      if (i > 0) {
-        const angle = (i - 1) * Math.PI / 3;
-        ray.direction.set(Math.cos(angle), Math.sin(angle), 0)
-          .applyQuaternion(this.camera.quaternion).multiplyScalar(Math.tan(THREE.MathUtils.degToRad(4)))
-          .add(forward).normalize();
-        this.hits.length = 0;
-        this.raycaster.intersectObjects(targets, false, this.hits);
-      }
-      // 穿透按每条射线独立计数，只有中心直击可暴击。
-      const seen = new Set<Enemy>();
-      for (const hit of this.hits) {
-        const enemy = enemyManager.getEnemyById(hit.object.userData.enemyId);
-        if (!enemy || seen.has(enemy)) continue;
-        const collider = hit.object.matrixWorld;
-        const crit = i === 0 && !assisted && !seen.size &&
-          ray.distanceToPoint(this.projVec.setFromMatrixPosition(collider)) < collider.getMaxScaleOnAxis() * 0.45;
-        const group = grouped.get(enemy);
-        if (group) group.count++;
-        else grouped.set(enemy, { point: hit.point, count: 1, crit });
-        seen.add(enemy);
-        if (seen.size >= 1 + levels.pierce) break;
-      }
-    }
-    ray.direction.copy(forward);
-    const firstHit = grouped.values().next().value;
-    if (!firstHit) return { muzzlePos, impacts, missPoint: ray.at(32, new THREE.Vector3()) };
-
-    // 同目标合并伤害后再破盾、冰冻与计分，分裂和闪电每枪只触发一次。
     const base = 24 * (1 + 0.3 * levels.power);
-    const struck = new Set(grouped.keys());
-    for (const [enemy, { point, count, crit }] of grouped) {
+    const struck = new Set<Enemy>();
+    let firstHitPoint: THREE.Vector3 | null = null;
+
+    // 只有首个直击目标可触发暴击；穿透开启时可继续命中后方目标。
+    for (const hit of this.hits) {
+      const enemy = enemyManager.getEnemyById(hit.object.userData.enemyId);
+      if (!enemy || struck.has(enemy)) continue;
+      const collider = hit.object.matrixWorld;
+      const crit = !assisted && !struck.size &&
+        ray.distanceToPoint(this.projVec.setFromMatrixPosition(collider)) < collider.getMaxScaleOnAxis() * 0.45;
       const multiplier = crit ? (enemy.weak ? 2.5 : 1.45) : 1;
-      const damage = Math.round(base * (this.shotgun ? 0.65 : 1) * (count - 1 + multiplier) + Math.random() * 4 - 2);
-      impacts.push(this.hit(enemy, muzzlePos, point, damage, crit, levels.frost > 0));
+      const damage = Math.round(base * multiplier + Math.random() * 4 - 2);
+      impacts.push(this.hit(enemy, muzzlePos, hit.point, damage, crit, levels.frost > 0));
+      if (!firstHitPoint) firstHitPoint = hit.point;
+      struck.add(enemy);
+      if (struck.size >= 1 + levels.pierce) break;
     }
+
+    if (!firstHitPoint) return { muzzlePos, impacts, missPoint: ray.at(32, this.missPoint) };
 
     // 分裂弹先寻找准星周围 25° 内的目标，闪电再从主命中点逐跳寻找最近目标。
     // 同一发的所有分支共享命中记录，避免破盾后同一发再次伤害本体。
@@ -402,7 +379,7 @@ export class WeaponSystem {
         }
       }
       if (levels.chain) {
-        let from = firstHit.point;
+        let from = firstHitPoint;
         for (let jump = 0; jump < 2; jump++) {
           let nearest: Enemy | undefined;
           let range = 10;

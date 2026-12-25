@@ -21,9 +21,9 @@ export const MAGAZINE_SIZE = 30;
 export type MatchMode = 'survival' | 'classic' | 'training' | 'endless';
 
 export const bestiary = {
-  eye: '浮空眼 · 瞄准中心暴击', bug: '异虫 · 优先拦截近身突袭',
-  crystal: '晶体 · 先击破护盾', elite: '精英 · 留意连续攻击',
-  core: '领主核心 · 两侧都要击破', lord: '裂隙领主 · 双核破坏后攻击主体',
+  eye: '果冻小幽灵 · 瞄准蓄力弱点暴击', bug: '独眼电球 · 优先拦截近身突袭',
+  crystal: '棱镜盾灵 · 击碎四块护盾板', elite: '精英灵体 · 留意连续攻击',
+  core: '领主核心 · 两侧都要击破', lord: '次元大眼领主 · 双核破坏后攻击主体',
 };
 export type Species = keyof typeof bestiary;
 
@@ -38,13 +38,11 @@ export function matchDuration({ mode }: Pick<GameStore, 'mode'>) {
 
 // 只持久化玩家主动选择的偏好和长期进度，战斗对象与权限留在内存。
 const defaults = {
-  mode: 'survival' as MatchMode,
+  mode: 'endless' as MatchMode,
   controlMode: 'ar' as ControlMode,
   useCameraInDesktop: false,
   damageVibration: false,
   killVibration: false,
-  refraction: false,
-  detailedBug: false,
   aimAssist: false,
   autoFire: false,
   records: { survival: 0, classic: 0, training: 0, endless: 0 },
@@ -78,8 +76,6 @@ export function parseProfile(raw: string | null): typeof defaults {
       useCameraInDesktop: Boolean(parsed.useCameraInDesktop),
       damageVibration: Boolean(parsed.damageVibration),
       killVibration: Boolean(parsed.killVibration),
-      refraction: Boolean(parsed.refraction),
-      detailedBug: Boolean(parsed.detailedBug),
       aimAssist: Boolean(parsed.aimAssist),
       autoFire: Boolean(parsed.autoFire),
       records,
@@ -115,7 +111,6 @@ const initialCombat = {
 };
 
 interface GameStore extends Readonly<typeof initialCombat>, Readonly<typeof defaults> {
-  bugModel: string;
   boss: BossStatus | null;
   phase: GamePhase;
   showDebugPanel: boolean;
@@ -203,7 +198,6 @@ const defaultTelemetry: DebugTelemetry = {
 
 export const useGameStore = create<GameStore>((set, get) => ({
   ...profile,
-  bugModel: '程序化躯干',
   boss: null,
   phase: 'home',
   showDebugPanel: false,

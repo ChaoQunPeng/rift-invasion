@@ -9,6 +9,8 @@ interface PauseModalProps {
   onReturnHome: () => void;
 }
 
+const IS_DEV = import.meta.env.DEV;
+
 export const PauseModal: React.FC<PauseModalProps> = ({
   onResume,
   onRecalibrate,
@@ -53,13 +55,15 @@ export const PauseModal: React.FC<PauseModalProps> = ({
           >
             重新校准视角并继续
           </button>
-          <button
-            type="button"
-            className="btn-secondary"
-            onClick={() => setShowDebugPanel(!showDebugPanel)}
-          >
-            {showDebugPanel ? '隐藏调试面板' : '显示调试面板'}
-          </button>
+          {IS_DEV && (
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={() => setShowDebugPanel(!showDebugPanel)}
+            >
+              {showDebugPanel ? '隐藏调试面板' : '显示调试面板'}
+            </button>
+          )}
           <button type="button" className="btn-secondary" onClick={onRestart}>
             重新开始本局
           </button>

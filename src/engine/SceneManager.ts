@@ -11,8 +11,8 @@ export class SceneManager {
   public readonly muzzleLight: THREE.PointLight;
 
   private readonly desktopEnvGroup: THREE.Group;
-  private readonly ambientDust: THREE.Points;
-  private readonly hemi = new THREE.HemisphereLight(0x88d8ff, 0x2a1448, 1.1);
+  private readonly ambientDust: THREE.InstancedMesh;
+  private readonly hemi = new THREE.HemisphereLight(0xbdf6ff, 0x4c1d95, 1.15);
   private quality: QualityLevel = 'high';
   private container: HTMLElement | null = null;
 
@@ -34,16 +34,16 @@ export class SceneManager {
     // Lighting setup
     this.scene.add(this.hemi);
 
-    const keyLight = new THREE.DirectionalLight(0xeef8ff, 1.6);
+    const keyLight = new THREE.DirectionalLight(0xffffff, 1.55);
     keyLight.position.set(6, 12, 8);
     this.scene.add(keyLight);
 
-    const rimLight = new THREE.DirectionalLight(0xa855f7, 0.9);
+    const rimLight = new THREE.DirectionalLight(0xe879f9, 1.05);
     rimLight.position.set(-8, -4, -10);
     this.scene.add(rimLight);
 
     // Dynamic muzzle flash light near camera origin
-    this.muzzleLight = new THREE.PointLight(0x38e8ff, 0, 12, 1.5);
+    this.muzzleLight = new THREE.PointLight(0x67e8f9, 0, 12, 1.5);
     this.muzzleLight.position.set(0, -0.2, -0.8);
     this.scene.add(this.muzzleLight);
 
@@ -88,7 +88,7 @@ export class SceneManager {
 
   /** 平滑跟随环境亮度，关闭摄像头立即恢复桌面默认值。 */
   public adaptLight(target: number, dt: number, active: boolean) {
-    this.hemi.intensity = active ? THREE.MathUtils.damp(this.hemi.intensity, target, 3, dt) : 1.1;
+    this.hemi.intensity = active ? THREE.MathUtils.damp(this.hemi.intensity, target, 3, dt) : 1.15;
   }
 
   public getQuality(): QualityLevel {
@@ -126,72 +126,70 @@ export class SceneManager {
     this.container = null;
   }
 
-  private createAmbientDust(): THREE.Points {
-    const count = 140;
-    const positions = new Float32Array(count * 3);
-    const colors = new Float32Array(count * 3);
-    const c1 = new THREE.Color(0x38e8ff);
-    const c2 = new THREE.Color(0xa855f7);
-
-    for (let i = 0; i < count; i++) {
-      const r = 4 + Math.random() * 22;
-      const theta = Math.random() * Math.PI * 2;
-      const phi = Math.acos(2 * Math.random() - 1);
-      positions[i * 3] = r * Math.sin(phi) * Math.cos(theta);
-      positions[i * 3 + 1] = r * Math.cos(phi) * 0.7;
-      positions[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
-
-      const mix = Math.random() > 0.45 ? c1 : c2;
-      colors[i * 3] = mix.r;
-      colors[i * 3 + 1] = mix.g;
-      colors[i * 3 + 2] = mix.b;
-    }
-
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-
-    const mat = new THREE.PointsMaterial({
-      size: 0.14,
-      vertexColors: true,
+  private createAmbientDust(): THREE.InstancedMesh {
+    const count = 64;
+    const geo = new THREE.SphereGeometry(0.065, 6, 5);
+    const mat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
       transparent: true,
-      opacity: 0.55,
+      opacity: 0.42,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
+    const mesh = new THREE.InstancedMesh(geo, mat, count);
+    const dummy = new THREE.Object3D();
+    const palette = [0x67e8f9, 0xc084fc, 0xf9a8d4, 0xfde047];
+    const color = new THREE.Color();
 
-    return new THREE.Points(geo, mat);
+    for (let i = 0; i < count; i++) {
+      const r = 4.5 + Math.random() * 20;
+      const theta = Math.random() * Math.PI * 2;
+      const phi = Math.acos(2 * Math.random() - 1);
+      dummy.position.set(
+        r * Math.sin(phi) * Math.cos(theta),
+        r * Math.cos(phi) * 0.65,
+        r * Math.sin(phi) * Math.sin(theta)
+      );
+      const s = 0.65 + Math.random() * 1.15;
+      dummy.scale.setScalar(s);
+      dummy.updateMatrix();
+      mesh.setMatrixAt(i, dummy.matrix);
+      mesh.setColorAt(i, color.setHex(palette[i % palette.length]));
+    }
+    mesh.instanceMatrix.needsUpdate = true;
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    return mesh;
   }
 
   /**
-   * Procedural holographic tactical dome for Desktop Debug Mode when live camera is off.
-   * Includes floor grid, horizon rings, and cardinal pillars so 360° orientation is unmistakable.
+   * 桌面调试模式用的霓虹暮色空间参照穹顶（摄像头未开启时显示），
+   * 保留清晰的地平线与方位信标，同时让果冻灵体色彩明亮跳脱。
    */
   private createDesktopEnvironment(): THREE.Group {
     const group = new THREE.Group();
 
-    // Dark cosmic sky sphere
+    // Soft twilight indigo-violet sky dome
     const domeGeo = new THREE.SphereGeometry(55, 24, 16);
     const domeMat = new THREE.MeshBasicMaterial({
-      color: 0x060b1a,
+      color: 0x0c1028,
       side: THREE.BackSide,
     });
     group.add(new THREE.Mesh(domeGeo, domeMat));
 
-    // Floor tactical grid
-    const grid = new THREE.GridHelper(60, 30, 0x22d3ee, 0x16324f);
+    // Soft mint-violet floor grid
+    const grid = new THREE.GridHelper(60, 30, 0x22d3ee, 0x2b2459);
     grid.position.y = -3.2;
     group.add(grid);
 
     // Distance rings on floor
     const ringRadii = [5, 10, 16, 24];
     for (const radius of ringRadii) {
-      const ringGeo = new THREE.RingGeometry(radius - 0.04, radius + 0.04, 64);
+      const ringGeo = new THREE.RingGeometry(radius - 0.045, radius + 0.045, 64);
       const ringMat = new THREE.MeshBasicMaterial({
-        color: radius === 5 ? 0xef4444 : 0x38bdf8,
+        color: radius === 5 ? 0xf472b6 : 0x67e8f9,
         side: THREE.DoubleSide,
         transparent: true,
-        opacity: radius === 5 ? 0.35 : 0.2,
+        opacity: radius === 5 ? 0.34 : 0.18,
       });
       const ring = new THREE.Mesh(ringGeo, ringMat);
       ring.rotation.x = -Math.PI / 2;
@@ -199,27 +197,27 @@ export class SceneManager {
       group.add(ring);
     }
 
-    // Horizon holographic ring
-    const horizonGeo = new THREE.RingGeometry(34.8, 35, 72);
+    // Horizon neon halo ring
+    const horizonGeo = new THREE.RingGeometry(34.78, 35, 72);
     const horizonMat = new THREE.MeshBasicMaterial({
-      color: 0x7c3aed,
+      color: 0xc084fc,
       side: THREE.DoubleSide,
       transparent: true,
-      opacity: 0.25,
+      opacity: 0.28,
     });
     const horizon = new THREE.Mesh(horizonGeo, horizonMat);
     horizon.rotation.x = Math.PI / 2;
     group.add(horizon);
 
-    // 8 surrounding neon beacons for spatial orientation reference
-    const pillarGeo = new THREE.CylinderGeometry(0.12, 0.12, 12, 8);
+    // 8 surrounding neon beacons for 360° orientation reference
+    const pillarGeo = new THREE.CylinderGeometry(0.11, 0.11, 12, 8);
     for (let i = 0; i < 8; i++) {
       const angle = (i / 8) * Math.PI * 2;
       const isNorth = i === 0;
       const pillarMat = new THREE.MeshBasicMaterial({
-        color: isNorth ? 0x38e8ff : 0x6366f1,
+        color: isNorth ? 0x67e8f9 : i % 2 === 0 ? 0xa78bfa : 0xf472b6,
         transparent: true,
-        opacity: isNorth ? 0.65 : 0.22,
+        opacity: isNorth ? 0.62 : 0.2,
       });
       const pillar = new THREE.Mesh(pillarGeo, pillarMat);
       pillar.position.set(Math.sin(angle) * 28, 2.5, -Math.cos(angle) * 28);

@@ -1,4 +1,5 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { BestiaryModal } from './components/BestiaryModal';
 import { DebugPanel } from './components/DebugPanel';
 import { HomeScreen } from './components/HomeScreen';
 import { HUD } from './components/HUD';
@@ -9,16 +10,25 @@ import { GameEngine } from './engine/GameEngine';
 import { useGameStore } from './state/GameState';
 import type { ControlMode } from './types/game';
 
+const IS_DEV = import.meta.env.DEV;
+
 export const App: React.FC = () => {
   const phase = useGameStore((s) => s.phase);
   const cameraActive = useGameStore((s) => s.cameraActive);
   const showDebugPanel = useGameStore((s) => s.showDebugPanel);
   const setShowDebugPanel = useGameStore((s) => s.setShowDebugPanel);
   const controlMode = useGameStore((s) => s.controlMode);
+  const [showBestiary, setShowBestiary] = useState(false);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasHostRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<GameEngine | null>(null);
+
+  useEffect(() => {
+    if (phase !== 'paused') {
+      setShowBestiary(false);
+    }
+  }, [phase]);
 
   // Initialize GameEngine once and dispose cleanly on unmount
   useEffect(() => {
@@ -58,7 +68,7 @@ export const App: React.FC = () => {
         else if (currentPhase === 'paused') engine.resume();
       } else if (e.key === 'c' || e.key === 'C') {
         if (currentPhase === 'playing') engine.recalibrate();
-      } else if (e.key === 'd' || e.key === 'D') {
+      } else if (IS_DEV && (e.key === 'd' || e.key === 'D')) {
         if (currentPhase !== 'home') {
           setShowDebugPanel(!useGameStore.getState().showDebugPanel);
         }
@@ -109,9 +119,16 @@ export const App: React.FC = () => {
             onFireEnd={() => engineRef.current?.setTriggerHeld(false)}
             onReload={() => engineRef.current?.triggerReload()}
             onPulse={() => engineRef.current?.releasePulse()}
-            onPause={() => engineRef.current?.pause()}
+            onPause={() => {
+              setShowBestiary(false);
+              engineRef.current?.pause();
+            }}
             onRecalibrate={() => engineRef.current?.recalibrate()}
-            onToggleDebug={() => setShowDebugPanel(!showDebugPanel)}
+            onOpenBestiary={() => {
+              setShowBestiary(true);
+              engineRef.current?.pause();
+            }}
+            onToggleDebug={IS_DEV ? () => setShowDebugPanel(!showDebugPanel) : undefined}
           />
         )}
 
@@ -119,7 +136,16 @@ export const App: React.FC = () => {
           <UpgradeModal onChoose={key => engineRef.current?.chooseUpgrade(key)} />
         )}
 
-        {phase === 'paused' && (
+        {phase === 'paused' && showBestiary && (
+          <BestiaryModal
+            onClose={() => {
+              setShowBestiary(false);
+              engineRef.current?.resume();
+            }}
+          />
+        )}
+
+        {phase === 'paused' && !showBestiary && (
           <PauseModal
             onResume={() => engineRef.current?.resume()}
             onRecalibrate={() => engineRef.current?.recalibrate()}
@@ -136,7 +162,7 @@ export const App: React.FC = () => {
           />
         )}
 
-        {showDebugPanel && phase !== 'home' && phase !== 'upgrading' && (
+        {IS_DEV && showDebugPanel && phase !== 'home' && phase !== 'upgrading' && (
           <DebugPanel
             onClose={() => setShowDebugPanel(false)}
             onChangeMode={(mode) => engineRef.current?.setControlModeLive(mode)}

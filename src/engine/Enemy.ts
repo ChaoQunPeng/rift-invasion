@@ -1,5 +1,12 @@
 import { WARNING_DURATION } from './Waves';
-import { bugArmor } from './BugArmor';
+import { getShieldPlateGeometry } from './BugArmor';
+import {
+  buildJellyEye,
+  disposeSharedJellyAssets,
+  getSharedJellyAssets,
+  JELLY_PALETTE,
+  jellyPopScale,
+} from './JellyVisuals';
 import * as THREE from 'three';
 import type { EnemyBehaviorState, EnemyType } from '../types/game';
 
@@ -18,7 +25,7 @@ export interface EnemyConfig {
 export const ENEMY_CONFIGS: Record<EnemyType, EnemyConfig> = {
   eye: {
     type: 'eye',
-    name: '浮游魔眼',
+    name: '果冻小幽灵',
     maxHealth: 65,
     speed: 1.55,
     attackDamage: 12,
@@ -29,7 +36,7 @@ export const ENEMY_CONFIGS: Record<EnemyType, EnemyConfig> = {
   },
   bug: {
     type: 'bug',
-    name: '虚空异虫',
+    name: '独眼电球',
     maxHealth: 40,
     speed: 2.75,
     attackDamage: 9,
@@ -40,7 +47,7 @@ export const ENEMY_CONFIGS: Record<EnemyType, EnemyConfig> = {
   },
   crystal: {
     type: 'crystal',
-    name: '能量聚合体',
+    name: '棱镜盾灵',
     maxHealth: 135,
     speed: 1.15,
     attackDamage: 18,
@@ -51,66 +58,31 @@ export const ENEMY_CONFIGS: Record<EnemyType, EnemyConfig> = {
   },
 };
 
-/**
- * Shared procedural geometries so we avoid recreating BufferGeometries for every enemy.
- */
-class SharedEnemyGeometries {
-  public readonly eyeShell = new THREE.IcosahedronGeometry(0.66, 1);
-  public readonly eyeBody = new THREE.SphereGeometry(0.46, 18, 16);
-  public readonly eyeIris = new THREE.TorusGeometry(0.22, 0.06, 10, 24);
-  public readonly eyePupil = new THREE.SphereGeometry(0.14, 12, 12);
-  public readonly eyeHalo = new THREE.TorusGeometry(0.82, 0.025, 8, 32);
-
-  public readonly bugTorso = new THREE.OctahedronGeometry(0.44, 0);
-  public readonly bugHead = new THREE.ConeGeometry(0.28, 0.56, 6);
-  public readonly bugWing = new THREE.ConeGeometry(0.18, 0.85, 4);
-  public readonly bugCore = new THREE.SphereGeometry(0.18, 10, 10);
-
-  public readonly crystalCore = new THREE.OctahedronGeometry(0.56, 0);
-  public readonly crystalInner = new THREE.IcosahedronGeometry(0.32, 0);
-  public readonly crystalShard = new THREE.OctahedronGeometry(0.22, 0);
-  public readonly crystalRing = new THREE.TorusGeometry(1.08, 0.03, 8, 36);
-
-  public readonly hitSphere = new THREE.SphereGeometry(1, 10, 10);
-
-  public dispose(): void {
-    this.eyeShell.dispose();
-    this.eyeBody.dispose();
-    this.eyeIris.dispose();
-    this.eyePupil.dispose();
-    this.eyeHalo.dispose();
-    this.bugTorso.dispose();
-    this.bugHead.dispose();
-    this.bugWing.dispose();
-    this.bugCore.dispose();
-    this.crystalCore.dispose();
-    this.crystalInner.dispose();
-    this.crystalShard.dispose();
-    this.crystalRing.dispose();
-    this.hitSphere.dispose();
-  }
-}
-
-let sharedGeos: SharedEnemyGeometries | null = null;
-function getSharedGeos(): SharedEnemyGeometries {
-  if (!sharedGeos) {
-    sharedGeos = new SharedEnemyGeometries();
-  }
-  return sharedGeos;
-}
-
 export function disposeSharedEnemyGeometries(): void {
-  if (sharedGeos) {
-    sharedGeos.dispose();
-    sharedGeos = null;
-  }
+  disposeSharedJellyAssets();
 }
 
 let enemySeq = 1;
 
+interface ShieldPlateState {
+  mesh: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
+  angleOffset: number;
+  // 0 = 环绕护盾, 1 = 碎裂弹飞中, 2 = 已消失
+  phase: 0 | 1 | 2;
+  timer: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  rx: number;
+  ry: number;
+  rz: number;
+}
+
 /**
- * Procedural 3D Enemy with independent world coordinates, behavior state machine,
- * hit flash feedback, and dissolve death animation.
+ * 程序化霓虹果冻灵体（Neon Jelly Spirit）：
+ * - 共享基础几何体与 Fresnel 果冻着色器，所有呼吸/裙摆/发光动画均在 GPU 着色器中完成。
+ * - 内置盯人眨眼大眼睛、受击 Q 弹弹簧挤压与 ~85ms 瞬时闪白。
+ * - 棱镜盾灵支持 4 块圆角六边形护盾板逐块碎裂弹飞。
  */
 export class Enemy {
   public readonly id: string;
@@ -126,11 +98,28 @@ export class Enemy {
   public readonly isStaticTarget: boolean;
 
   private readonly visualGroup: THREE.Group;
-  private readonly flashMaterials: THREE.MeshStandardMaterial[] = [];
-  private readonly originalEmissives: THREE.Color[] = [];
-  private readonly originalIntensities: number[] = [];
+  private readonly eyeRig: THREE.Group;
+  private readonly eyes: THREE.Group[] = [];
+  private readonly jellyMaterials: THREE.ShaderMaterial[] = [];
+  private readonly flashBasicMaterials: THREE.MeshBasicMaterial[] = [];
+  private readonly originalBasicColors: THREE.Color[] = [];
   private readonly animatedParts: THREE.Object3D[] = [];
   private readonly ownedMaterials: THREE.Material[] = [];
+
+  // 棱镜盾灵：4 块环绕公转的半透明六边形护盾板状态（零每帧分配）
+  private readonly maxShield: number;
+  private readonly shieldOrbitGroup = new THREE.Group();
+  private readonly shieldPlates: ShieldPlateState[] = [];
+  private shieldOrbitAngle = 0;
+
+  // 独眼电球：跳动折线电弧
+  private readonly sparkArcs: THREE.Mesh[] = [];
+  private sparkJitterTimer = 0;
+  private sparkSeed = 1;
+
+  // 内部发光核心
+  private coreMesh: THREE.Mesh | null = null;
+  private baseCoreScale = 1;
 
   private age = 0;
   private spawnDuration = 1.15;
@@ -147,10 +136,20 @@ export class Enemy {
   private deathDuration = 0.42;
   private hitFlashTimer = 0;
 
+  // 果冻 Q 弹弹簧挤压状态（仅作用于 visualGroup，不改变 hitCollider 判定半径）
+  private squashPos = 0;
+  private squashVel = 0;
+  private wobbleExcite = 0;
+
+  // 眨眼计时
+  private blinkWait = 1.8 + Math.random() * 2.6;
+  private blinkElapsed = -1;
+  private readonly blinkDuration = 0.16;
+
   private strafePhase: number;
   private bobPhase: number;
 
-  // Reusable math vectors
+  // 复用临时数学向量，杜绝 update 主循环中的对象分配
   private readonly toOrigin = new THREE.Vector3();
   private readonly strafeDir = new THREE.Vector3();
   private readonly upAxis = new THREE.Vector3(0, 1, 0);
@@ -174,7 +173,7 @@ export class Enemy {
     if (role === 'elite') {
       this.config = { ...base, maxHealth: base.maxHealth * 2, scoreValue: base.scoreValue * 2 };
     } else if (role === 'lord') {
-      this.config = { ...base, name: '裂隙领主', maxHealth: 850 };
+      this.config = { ...base, name: '次元大眼领主', maxHealth: 850 };
     } else if (role === 'core') {
       this.config = { ...base, name: '领主核心', maxHealth: 120 };
     }
@@ -184,6 +183,7 @@ export class Enemy {
     this.isStaticTarget = isStaticTarget;
     this.strafePhase = Math.random() * Math.PI * 2;
     this.bobPhase = Math.random() * Math.PI * 2;
+    this.sparkSeed = Math.floor(Math.random() * 997) + 1;
 
     this.root = new THREE.Group();
     this.root.position.copy(spawnPosition);
@@ -192,40 +192,52 @@ export class Enemy {
     this.visualGroup = new THREE.Group();
     this.root.add(this.visualGroup);
 
+    this.eyeRig = new THREE.Group();
+    this.visualGroup.add(this.eyeRig);
+
+    const assets = getSharedJellyAssets();
+
     this.buildProceduralModel();
 
-    // Generous invisible hit collider for crisp mobile raycasting
-    const hitMat = new THREE.MeshBasicMaterial({
-      visible: false,
-    });
+    // 保留宽松且不可见的球形碰撞体，保证手机端射线瞄准手感
+    const hitMat = new THREE.MeshBasicMaterial({ visible: false });
     this.ownedMaterials.push(hitMat);
-    this.hitCollider = new THREE.Mesh(getSharedGeos().hitSphere, hitMat);
+    this.hitCollider = new THREE.Mesh(assets.hitSphere, hitMat);
     this.hitCollider.scale.setScalar(this.config.hitRadius);
     this.hitCollider.userData.enemyId = this.id;
     this.root.add(this.hitCollider);
 
-    // 蓝色球壳独立吸收伤害，破盾一击不会穿透至核心。
+    // 棱镜盾灵：4 块环绕公转的半透明六边形护盾板（对应 55 护盾值，独立吸收伤害）
     if (type === 'crystal' && !isStaticTarget) {
-      this.shield = 55;
-      const armor = new THREE.MeshBasicMaterial({ color: 0x38e8ff, transparent: true, opacity: .46, wireframe: true });
-      this.ownedMaterials.push(armor);
-      const shell = new THREE.Mesh(getSharedGeos().hitSphere, armor);
-      shell.scale.setScalar(this.config.hitRadius);
-      shell.name = 'shield';
-      this.visualGroup.add(shell);
+      this.maxShield = 55;
+      this.shield = this.maxShield;
+      this.buildShieldPlates();
+    } else {
+      this.maxShield = 0;
     }
-    const marker = new THREE.MeshBasicMaterial({color: 0xff5030});
+
+    const marker = new THREE.MeshBasicMaterial({
+      color: 0xff5030,
+      transparent: true,
+      opacity: 0.88,
+    });
     this.ownedMaterials.push(marker);
-    this.signal = new THREE.Mesh(getSharedGeos().eyeHalo, marker);
+    this.signal = new THREE.Mesh(assets.haloRing, marker);
     this.signal.visible = false;
     this.root.add(this.signal);
+
     if (role === 'elite') {
-      const gold = new THREE.MeshBasicMaterial({color: 0xffcb42});
+      const gold = new THREE.MeshBasicMaterial({
+        color: 0xfacc15,
+        transparent: true,
+        opacity: 0.9,
+      });
       this.ownedMaterials.push(gold);
-      const badge = new THREE.Mesh(getSharedGeos().crystalRing, gold);
-      badge.scale.setScalar(1.3);
+      const badge = new THREE.Mesh(assets.eliteRing, gold);
+      badge.scale.setScalar(1.08);
       this.root.add(badge);
     }
+
     // 子模型沿用同一个怪物编号，射线只检测专用碰撞体。
     this.root.traverse((child) => {
       child.userData.enemyId = this.id;
@@ -238,7 +250,7 @@ export class Enemy {
     return this.state === 'spawning' || this.state === 'approaching' || this.state === 'attacking';
   }
 
-  /** 蓄力魔眼与末阶段领主中心弱点承受额外伤害。 */
+  /** 蓄力果冻小幽灵与末阶段领主中心弱点承受额外伤害。 */
   get weak(): boolean {
     return this.exposed || (this.type === 'eye' && this.state === 'attacking' && this.attackTimer <= 1);
   }
@@ -257,28 +269,32 @@ export class Enemy {
     return this.frozenFor + Math.max(0, this.spawnDuration - this.age) + approach + this.attackTimer;
   }
 
-  /** 异虫在较远处停顿蓄势，最后四分之一秒突进。 */
+  /** 独眼电球在较远处停顿蓄势，最后四分之一秒突进。 */
   private get attackDistance() {
     return this.type === 'bug' ? 6 : this.config.attackRange;
   }
 
-  /** 分别结算护盾和本体伤害。 */
+  /** 分别结算护盾和本体伤害，并触发 Q 弹弹簧挤压与 ~85ms 瞬时闪白。 */
   public takeDamage(amount: number, hitDirection: THREE.Vector3): boolean {
     if (!this.targetable) return false;
-    // 护盾和本体共用短促闪白，护盾承伤时不击退怪物。
+    // 护盾和本体共用短促闪白与 Q 弹反馈，护盾承伤时不击退怪物。
     this.hitFlashTimer = 0.085;
     this.setHitFlash(true);
+    this.wobbleExcite = 1.0;
+
     if (this.shield > 0) {
       this.shield = Math.max(0, this.shield - amount);
-      this.visualGroup.getObjectByName('shield')!.visible = this.shield > 0;
+      this.squashVel += this.role === 'lord' ? 3.5 : 5.2;
+      this.syncShieldPlates();
       return false;
     }
 
     this.health = Math.max(0, this.health - amount);
     // 额外的后仰只作用在可见模型，不旋转碰撞体或改变原本的击退距离。
     this.visualGroup.rotation.x = -0.22;
+    // 触发横向拉宽、纵向压扁的果冻 Q 弹弹簧速度冲量
+    this.squashVel += this.role === 'lord' ? 4.2 : 8.4;
 
-    // Slight knockback impulse away from shot
     if (!this.isStaticTarget) {
       this.root.position.addScaledVector(hitDirection, 0.25);
     }
@@ -292,15 +308,27 @@ export class Enemy {
   }
 
   /**
-   * Updates enemy behavior & procedural animation.
-   * Returns damage dealt to player this frame (0 if no attack occurred).
+   * 更新怪物行为状态机与果冻程序化动画。
+   * 返回本帧对玩家造成的伤害（无攻击时为 0）。
    */
   public update(dt: number): number {
     this.age += dt;
     let damageDealt = 0;
-    this.visualGroup.rotation.x *= Math.exp(-18 * dt);
+    this.visualGroup.rotation.x *= Math.exp(-16 * dt);
 
-    // Hit flash recovery
+    // 弹簧 Q 弹回弹（阻尼谐振子，零分配）
+    const stiffness = this.role === 'lord' ? 140 : 195;
+    const damping = this.role === 'lord' ? 12 : 13.5;
+    this.squashVel += (-stiffness * this.squashPos - damping * this.squashVel) * dt;
+    this.squashPos += this.squashVel * dt;
+    const squash = THREE.MathUtils.clamp(this.squashPos, -0.26, 0.34);
+    const sx = 1 + squash;
+    const sy = Math.max(0.66, 1 - squash * 0.85);
+    this.visualGroup.scale.set(sx, sy, sx);
+
+    this.wobbleExcite = Math.max(0, this.wobbleExcite - dt * 2.8);
+
+    // 受击闪白恢复
     if (this.hitFlashTimer > 0) {
       this.hitFlashTimer -= dt;
       if (this.hitFlashTimer <= 0) {
@@ -308,17 +336,46 @@ export class Enemy {
       }
     }
 
+    // 同步着色器时间、果冻抖动与状态 tint
+    const frozenAmt = this.frozenFor > 0 ? 1 : 0;
+    const weakAmt = this.weak ? 1 : 0;
+    for (let i = 0; i < this.jellyMaterials.length; i++) {
+      const u = this.jellyMaterials[i].uniforms;
+      if (frozenAmt === 0) u.uTime.value = this.age;
+      u.uWobbleAmp.value = 1 + this.wobbleExcite * 2.2 + (this.type === 'bug' ? 0.55 : 0);
+      u.uWobbleFreq.value = 6.5 + this.wobbleExcite * 14 + (this.type === 'bug' ? 4 : 0);
+      u.uFrozen.value = frozenAmt;
+      u.uWeak.value = weakAmt;
+    }
+
+    // 碎裂弹飞的护盾板在怪物存活期间继续物理飞行消散
+    if (this.shieldPlates.length > 0) {
+      this.updateShieldPlates(dt);
+    }
+
     if (this.state === 'spawning') {
       const p = Math.min(1, this.age / this.spawnDuration);
-      // 巨型裂隙先预警，再用最后一秒显现模型。普通怪等裂纹展开再出门。
+      // 巨型裂隙先预警，再用最后一秒显现模型；普通怪等裂纹展开再果冻弹出。
       const emergeAt = this.role === 'lord' || this.role === 'core'
         ? 1 - 1 / WARNING_DURATION : this.isStaticTarget ? 0 : 0.35;
-      const eased = THREE.MathUtils.smoothstep(p, emergeAt, 1);
-      this.visualGroup.position.z = (eased - 1) * .8;
-      this.root.visible = eased > 0;
-      this.root.scale.setScalar(eased * this.modelScale);
+      const localT = THREE.MathUtils.clamp((p - emergeAt) / Math.max(0.001, 1 - emergeAt), 0, 1);
+      // scale: 0 → ~1.15 → 1.0 果冻弹出演出
+      const pop = jellyPopScale(localT);
+      const emergeZ = THREE.MathUtils.smoothstep(p, emergeAt, 1);
+      this.visualGroup.position.z = (emergeZ - 1) * 0.85;
+      this.root.visible = localT > 0;
+      const stretch = 1 + Math.sin(localT * Math.PI) * 0.14;
+      this.root.scale.set(
+        pop * this.modelScale * (2 - stretch),
+        pop * this.modelScale * stretch,
+        pop * this.modelScale * (2 - stretch)
+      );
       this.root.lookAt(0, 0, 0);
+      if (localT > 0.001) {
+        this.eyeRig.lookAt(0, 0, 0);
+      }
       if (p >= 1) {
+        this.root.scale.setScalar(this.modelScale);
         this.state = 'approaching';
       }
       this.animateModel(dt);
@@ -328,10 +385,17 @@ export class Enemy {
     if (this.state === 'dying') {
       this.deathTimer += dt;
       const p = Math.min(1, this.deathTimer / this.deathDuration);
-      const scale = Math.max(0.001, 1 - p);
-      this.root.scale.set(scale * (1 + p * 0.4), scale, scale * (1 + p * 0.4));
-      this.visualGroup.rotation.y += dt * 14;
-      this.visualGroup.rotation.z += dt * 9;
+      // 果冻泡泡爆裂前先短促鼓起至 1.28 倍，再迅速收缩消失
+      const puff = p < 0.28
+        ? THREE.MathUtils.lerp(1, 1.28, p / 0.28)
+        : Math.max(0.001, THREE.MathUtils.lerp(1.28, 0.001, (p - 0.28) / 0.72));
+      this.root.scale.set(
+        puff * this.modelScale * (1 + p * 0.25),
+        puff * this.modelScale * (1 - p * 0.12),
+        puff * this.modelScale * (1 + p * 0.25)
+      );
+      this.visualGroup.rotation.y += dt * 10;
+      this.visualGroup.rotation.z += dt * 6;
       if (p >= 1) {
         this.state = 'dead';
       }
@@ -344,13 +408,13 @@ export class Enemy {
     if (this.frozenFor > 0) {
       this.frozenFor = Math.max(0, this.frozenFor - dt);
       this.signal.visible = true;
-      this.signal.material.color.setHex(0x9ceaff);
+      this.signal.material.color.setHex(JELLY_PALETTE.frozenRim);
       this.signal.position.z = this.config.hitRadius * 0.85;
-      this.signal.scale.setScalar(1.1);
+      this.signal.scale.setScalar(1.08);
       return 0;
     }
 
-    // Face player at world origin (0, 0, 0)
+    // 面向世界原点处的玩家摄像头
     this.root.lookAt(0, 0, 0);
 
     if (!this.isStaticTarget) {
@@ -361,20 +425,20 @@ export class Enemy {
         this.toOrigin.copy(this.root.position).multiplyScalar(-1 / Math.max(dist, 0.001));
         this.root.position.addScaledVector(this.toOrigin, this.speed * dt);
 
-        // Void Bug weaves side-to-side aggressively
+        // 独眼电球高速左右穿插突袭
         if (this.type === 'bug') {
           this.strafeDir.crossVectors(this.toOrigin, this.upAxis).normalize();
           const weave = Math.sin(this.age * 4.6 + this.strafePhase) * 2.1;
           this.root.position.addScaledVector(this.strafeDir, weave * dt);
         }
 
-        // Gentle vertical hover
-        const bobAmp = this.type === 'crystal' ? 0.25 : 0.45;
+        // 轻柔悬浮上下起伏
+        const bobAmp = this.type === 'crystal' ? 0.26 : 0.46;
         this.root.position.y += Math.sin(this.age * 2.4 + this.bobPhase) * bobAmp * dt;
       } else {
         this.state = 'attacking';
         this.attackTimer -= dt;
-        if (this.type === 'bug' && this.attackTimer < .25) {
+        if (this.type === 'bug' && this.attackTimer < 0.25) {
           this.root.position.setLength(Math.max(this.config.attackRange, dist - dt * 16));
         }
         if (this.attackTimer <= 0) {
@@ -382,21 +446,27 @@ export class Enemy {
           this.followUp = this.role === 'elite' && !this.followUp;
           this.attackTimer = this.followUp ? 0.9 : this.config.attackCooldown;
           damageDealt = this.config.attackDamage;
-          // Lunge slightly on attack
-          this.visualGroup.position.z = 0.45;
+          // 攻击前扑回弹 + Q 弹挤压
+          this.visualGroup.position.z = 0.48;
+          this.squashVel -= 4.5;
         }
       }
     }
 
-    // 收紧的红环预告攻击，黄色内圈标明可暴击的蓄力弱点。
+    // 收紧的珊瑚红环预告攻击，电金色内圈标明可暴击的蓄力弱点。
     this.signal.visible = this.locked || this.weak || (this.state === 'attacking' && this.attackTimer <= 1);
-    this.signal.material.color.setHex(this.locked ? 0x38e8ff : this.weak ? 0xffcf43 : 0xff3820);
-    this.signal.position.z = this.config.hitRadius * .85;
-    const radius = this.weak ? 0.5 : this.locked ? 1.15 : 0.75 + this.attackTimer;
+    this.signal.material.color.setHex(
+      this.locked ? JELLY_PALETTE.lordAccent : this.weak ? JELLY_PALETTE.weakGold : 0xfb7185
+    );
+    this.signal.position.z = this.config.hitRadius * 0.85;
+    const radius = this.weak ? 0.56 : this.locked ? 1.15 : 0.72 + this.attackTimer;
     this.signal.scale.setScalar(this.followUp ? radius * (1 + 0.12 * Math.sin(this.age * 32)) : radius);
 
-    // Recover attack lunge
-    this.visualGroup.position.z = THREE.MathUtils.lerp(this.visualGroup.position.z, 0, dt * 8);
+    // 恢复攻击前扑位移
+    this.visualGroup.position.z = THREE.MathUtils.lerp(this.visualGroup.position.z, 0, Math.min(1, dt * 8));
+
+    // 大眼睛实时盯住玩家摄像头（抵消受击后仰）
+    this.eyeRig.lookAt(0, 0, 0);
 
     this.animateModel(dt);
     return damageDealt;
@@ -407,265 +477,457 @@ export class Enemy {
       mat.dispose();
     }
     this.ownedMaterials.length = 0;
-    this.flashMaterials.length = 0;
-    this.originalEmissives.length = 0;
-    this.originalIntensities.length = 0;
+    this.jellyMaterials.length = 0;
+    this.flashBasicMaterials.length = 0;
+    this.originalBasicColors.length = 0;
+    this.shieldPlates.length = 0;
+    this.sparkArcs.length = 0;
+    this.eyes.length = 0;
   }
 
   private setHitFlash(active: boolean): void {
-    for (let i = 0; i < this.flashMaterials.length; i++) {
-      const mat = this.flashMaterials[i];
+    const flashVal = active ? 1.0 : 0.0;
+    for (let i = 0; i < this.jellyMaterials.length; i++) {
+      this.jellyMaterials[i].uniforms.uFlash.value = flashVal;
+    }
+    for (let i = 0; i < this.flashBasicMaterials.length; i++) {
+      const mat = this.flashBasicMaterials[i];
       if (active) {
-        mat.emissive.setHex(0xffffff);
-        mat.emissiveIntensity = 2.4;
+        mat.color.setHex(JELLY_PALETTE.hitFlash);
       } else {
-        mat.emissive.copy(this.originalEmissives[i]);
-        mat.emissiveIntensity = this.originalIntensities[i];
+        mat.color.copy(this.originalBasicColors[i]);
       }
     }
   }
 
-  private registerStandardMat(mat: THREE.MeshStandardMaterial): THREE.MeshStandardMaterial {
+  private registerBasicFlashMat(mat: THREE.MeshBasicMaterial): THREE.MeshBasicMaterial {
     this.ownedMaterials.push(mat);
-    this.flashMaterials.push(mat);
-    this.originalEmissives.push(mat.emissive.clone());
-    this.originalIntensities.push(mat.emissiveIntensity);
+    this.flashBasicMaterials.push(mat);
+    this.originalBasicColors.push(mat.color.clone());
     return mat;
   }
 
-  private buildProceduralModel(): void {
-    const geos = getSharedGeos();
+  private registerJellyMat(mat: THREE.ShaderMaterial): THREE.ShaderMaterial {
+    this.ownedMaterials.push(mat);
+    this.jellyMaterials.push(mat);
+    return mat;
+  }
 
-    if (this.type === 'eye') {
-      // 浮游魔眼: glowing shell + eyeball + iris + crimson pupil + rotating halo
-      const bodyMat = this.registerStandardMat(
-        new THREE.MeshStandardMaterial({
-          color: 0x261242,
-          emissive: 0x581c87,
-          emissiveIntensity: 0.9,
-          roughness: 0.25,
-          metalness: 0.5,
+  /** 构建 4 块环绕公转的圆角六边形棱镜护盾板。 */
+  private buildShieldPlates(): void {
+    const plateGeo = getShieldPlateGeometry();
+    const assets = getSharedJellyAssets();
+    this.visualGroup.add(this.shieldOrbitGroup);
+
+    for (let i = 0; i < 4; i++) {
+      const mat = this.registerJellyMat(
+        assets.createJellyMaterial({
+          color: JELLY_PALETTE.shieldRim,
+          rimColor: 0xffffff,
+          accentColor: JELLY_PALETTE.shieldAccent,
+          opacity: 0.66,
+          skirtWave: 0,
+          wobbleAmp: 0.35,
+          phase: i * 1.57,
+          doubleSided: true,
         })
       );
-      const body = new THREE.Mesh(geos.eyeBody, bodyMat);
+      const mesh = new THREE.Mesh(plateGeo, mat);
+      mesh.scale.setScalar(1.22);
+      mesh.renderOrder = 3;
+      this.shieldOrbitGroup.add(mesh);
+
+      this.shieldPlates.push({
+        mesh,
+        angleOffset: (i / 4) * Math.PI * 2 + Math.PI / 4,
+        phase: 0,
+        timer: 0,
+        vx: 0,
+        vy: 0,
+        vz: 0,
+        rx: 0,
+        ry: 0,
+        rz: 0,
+      });
+    }
+  }
+
+  /** 依据当前剩余护盾比例逐块触发碎裂弹飞，全部打碎后暴露本体。 */
+  private syncShieldPlates(): void {
+    if (this.maxShield <= 0 || this.shieldPlates.length === 0) return;
+    const intactCount = this.shield <= 0 ? 0 : Math.ceil((this.shield / this.maxShield) * 4);
+    for (let i = 0; i < this.shieldPlates.length; i++) {
+      const plate = this.shieldPlates[i];
+      if (i >= intactCount && plate.phase === 0) {
+        plate.phase = 1;
+        plate.timer = 0;
+        const a = this.shieldOrbitAngle + plate.angleOffset;
+        const outX = Math.sin(a);
+        const outZ = Math.cos(a);
+        plate.vx = outX * (4.2 + (i % 2) * 1.1);
+        plate.vy = 2.4 + (i % 3) * 0.65;
+        plate.vz = outZ * (4.2 + ((i + 1) % 2) * 1.1);
+        plate.rx = 6.5 * (i % 2 === 0 ? 1 : -1);
+        plate.ry = 8.2 * (i < 2 ? 1 : -1);
+        plate.rz = 4.8;
+      }
+    }
+  }
+
+  private updateShieldPlates(dt: number): void {
+    this.shieldOrbitAngle += dt * (this.shield <= this.maxShield * 0.5 ? 1.85 : 1.15);
+    const orbitR = 0.98;
+    for (let i = 0; i < this.shieldPlates.length; i++) {
+      const plate = this.shieldPlates[i];
+      if (plate.phase === 2) continue;
+
+      if (plate.phase === 0) {
+        const a = this.shieldOrbitAngle + plate.angleOffset;
+        plate.mesh.position.set(
+          Math.sin(a) * orbitR,
+          Math.sin(this.age * 2.6 + plate.angleOffset) * 0.14,
+          Math.cos(a) * orbitR
+        );
+        plate.mesh.rotation.set(
+          Math.sin(this.age * 1.8 + plate.angleOffset) * 0.15,
+          a,
+          0
+        );
+      } else {
+        // 碎裂弹飞物理轨迹 + 重力 + 缩放淡出
+        plate.timer += dt;
+        const p = Math.min(1, plate.timer / 0.58);
+        plate.vy -= 9.5 * dt;
+        plate.mesh.position.x += plate.vx * dt;
+        plate.mesh.position.y += plate.vy * dt;
+        plate.mesh.position.z += plate.vz * dt;
+        plate.mesh.rotation.x += plate.rx * dt;
+        plate.mesh.rotation.y += plate.ry * dt;
+        plate.mesh.rotation.z += plate.rz * dt;
+        plate.mesh.scale.setScalar(1.22 * (1 - p * 0.72));
+        plate.mesh.material.uniforms.uOpacity.value = 0.72 * (1 - p);
+        if (p >= 1) {
+          plate.phase = 2;
+          plate.mesh.visible = false;
+        }
+      }
+    }
+  }
+
+  private buildProceduralModel(): void {
+    const assets = getSharedJellyAssets();
+
+    // Boss · 次元大眼领主主体（双环与三枚菱形王冠由 Lord.ts 挂载）
+    if (this.role === 'lord') {
+      const bodyMat = this.registerJellyMat(
+        assets.createJellyMaterial({
+          color: JELLY_PALETTE.lordBody,
+          rimColor: JELLY_PALETTE.lordRim,
+          accentColor: JELLY_PALETTE.lordAccent,
+          opacity: 0.82,
+          skirtWave: 0.34,
+          wobbleAmp: 0.85,
+          phase: this.bobPhase,
+        })
+      );
+      const body = new THREE.Mesh(assets.unitSphere, bodyMat);
+      body.scale.set(0.64, 0.68, 0.62);
+      body.renderOrder = 1;
       this.visualGroup.add(body);
 
-      const irisMat = this.registerStandardMat(
-        new THREE.MeshStandardMaterial({
-          color: 0xf43f5e,
-          emissive: 0xe11d48,
-          emissiveIntensity: 1.5,
-          roughness: 0.2,
-          metalness: 0.3,
+      const coreMat = this.registerBasicFlashMat(
+        new THREE.MeshBasicMaterial({ color: JELLY_PALETTE.lordCore })
+      );
+      this.coreMesh = new THREE.Mesh(assets.coreSphere, coreMat);
+      this.baseCoreScale = 1.05;
+      this.coreMesh.scale.setScalar(this.baseCoreScale);
+      this.coreMesh.renderOrder = 0;
+      this.visualGroup.add(this.coreMesh);
+
+      // 三只联动追踪大眼（中央主眼 + 两侧副眼）
+      const centerEye = buildJellyEye(1.18);
+      centerEye.position.set(0, 0.08, 0.54);
+      this.eyeRig.add(centerEye);
+      this.eyes.push(centerEye);
+
+      const leftEye = buildJellyEye(0.72);
+      leftEye.position.set(-0.34, 0.22, 0.44);
+      leftEye.rotation.y = -0.35;
+      this.eyeRig.add(leftEye);
+      this.eyes.push(leftEye);
+
+      const rightEye = buildJellyEye(0.72);
+      rightEye.position.set(0.34, 0.22, 0.44);
+      rightEye.rotation.y = 0.35;
+      this.eyeRig.add(rightEye);
+      this.eyes.push(rightEye);
+      return;
+    }
+
+    // 普通怪 · 果冻小幽灵（Jelly Wisp）：青蓝/薄荷主体 + 正弦波裙摆 + 发光核心 + 一对大眼
+    if (this.type === 'eye') {
+      const bodyMat = this.registerJellyMat(
+        assets.createJellyMaterial({
+          color: JELLY_PALETTE.wispBody,
+          rimColor: JELLY_PALETTE.wispRim,
+          accentColor: JELLY_PALETTE.wispAccent,
+          opacity: 0.78,
+          skirtWave: 1.0,
+          wobbleAmp: 1.0,
+          phase: this.bobPhase,
         })
       );
-      const iris = new THREE.Mesh(geos.eyeIris, irisMat);
-      iris.position.z = 0.38;
-      this.visualGroup.add(iris);
+      const body = new THREE.Mesh(assets.unitSphere, bodyMat);
+      body.scale.set(0.58, 0.64, 0.56);
+      body.renderOrder = 1;
+      this.visualGroup.add(body);
 
-      const pupilMat = this.registerStandardMat(
-        new THREE.MeshStandardMaterial({
-          color: 0xffedd5,
-          emissive: 0xff4d6d,
-          emissiveIntensity: 2.0,
-          roughness: 0.1,
+      const coreMat = this.registerBasicFlashMat(
+        new THREE.MeshBasicMaterial({ color: JELLY_PALETTE.wispCore })
+      );
+      this.coreMesh = new THREE.Mesh(assets.coreSphere, coreMat);
+      this.baseCoreScale = 0.88;
+      this.coreMesh.scale.setScalar(this.baseCoreScale);
+      this.coreMesh.position.y = 0.04;
+      this.coreMesh.renderOrder = 0;
+      this.visualGroup.add(this.coreMesh);
+
+      const leftEye = buildJellyEye(0.92);
+      leftEye.position.set(-0.2, 0.12, 0.47);
+      leftEye.rotation.y = -0.18;
+      this.eyeRig.add(leftEye);
+      this.eyes.push(leftEye);
+
+      const rightEye = buildJellyEye(0.92);
+      rightEye.position.set(0.2, 0.12, 0.47);
+      rightEye.rotation.y = 0.18;
+      this.eyeRig.add(rightEye);
+      this.eyes.push(rightEye);
+
+      // 轻柔的顶部霓虹小光环，提高在杂乱背景中的纵向识别度
+      const haloMat = this.registerBasicFlashMat(
+        new THREE.MeshBasicMaterial({
+          color: JELLY_PALETTE.wispRim,
+          transparent: true,
+          opacity: 0.52,
         })
       );
-      const pupil = new THREE.Mesh(geos.eyePupil, pupilMat);
-      pupil.position.z = 0.42;
-      this.visualGroup.add(pupil);
-
-      const shellMat = new THREE.MeshBasicMaterial({
-        color: 0xa855f7,
-        wireframe: true,
-        transparent: true,
-        opacity: 0.45,
-      });
-      this.ownedMaterials.push(shellMat);
-      const shell = new THREE.Mesh(geos.eyeShell, shellMat);
-      this.visualGroup.add(shell);
-      this.animatedParts.push(shell);
-
-      const haloMat = new THREE.MeshBasicMaterial({
-        color: 0x38e8ff,
-        transparent: true,
-        opacity: 0.65,
-      });
-      this.ownedMaterials.push(haloMat);
-      const halo = new THREE.Mesh(geos.eyeHalo, haloMat);
-      halo.rotation.x = Math.PI * 0.35;
+      const halo = new THREE.Mesh(assets.haloRing, haloMat);
+      halo.scale.setScalar(0.52);
+      halo.position.y = 0.72;
+      halo.rotation.x = Math.PI * 0.48;
       this.visualGroup.add(halo);
       this.animatedParts.push(halo);
       return;
     }
 
+    // 突袭怪 · 独眼电球（Spark Imp）：高亮橙黄小球 + 大号追踪独眼 + 跳动折线电弧
     if (this.type === 'bug') {
-      // 虚空异虫: sharp segmented carapace + glowing core + flapping energy wings
-      const torsoMat = this.registerStandardMat(
-        new THREE.MeshStandardMaterial({
-          color: 0x1e1038,
-          emissive: 0x7e22ce,
-          emissiveIntensity: 1.0,
-          roughness: 0.3,
-          metalness: 0.65,
-          flatShading: true,
+      const bodyMat = this.registerJellyMat(
+        assets.createJellyMaterial({
+          color: JELLY_PALETTE.sparkBody,
+          rimColor: JELLY_PALETTE.sparkRim,
+          accentColor: JELLY_PALETTE.sparkAccent,
+          opacity: 0.84,
+          skirtWave: 0.0,
+          wobbleAmp: 1.45,
+          wobbleFreq: 10.0,
+          phase: this.strafePhase,
         })
       );
-      const torso = new THREE.Mesh(bugArmor ?? geos.bugTorso, torsoMat);
-      if (!bugArmor) torso.scale.set(0.85, 0.65, 1.55);
-      this.visualGroup.add(torso);
+      const body = new THREE.Mesh(assets.unitSphere, bodyMat);
+      body.scale.setScalar(0.47);
+      body.renderOrder = 1;
+      this.visualGroup.add(body);
 
-      const head = new THREE.Mesh(geos.bugHead, torsoMat);
-      head.rotation.x = Math.PI / 2;
-      head.position.z = 0.72;
-      this.visualGroup.add(head);
+      const coreMat = this.registerBasicFlashMat(
+        new THREE.MeshBasicMaterial({ color: JELLY_PALETTE.sparkCore })
+      );
+      this.coreMesh = new THREE.Mesh(assets.coreSphere, coreMat);
+      this.baseCoreScale = 0.78;
+      this.coreMesh.scale.setScalar(this.baseCoreScale);
+      this.coreMesh.renderOrder = 0;
+      this.visualGroup.add(this.coreMesh);
 
-      const coreMat = this.registerStandardMat(
-        new THREE.MeshStandardMaterial({
-          color: 0xff3b5c,
-          emissive: 0xff1e42,
-          emissiveIntensity: 1.9,
-          roughness: 0.15,
+      const cyclopsEye = buildJellyEye(1.36);
+      cyclopsEye.position.set(0, 0.03, 0.39);
+      this.eyeRig.add(cyclopsEye);
+      this.eyes.push(cyclopsEye);
+
+      const irisRingMat = this.registerBasicFlashMat(
+        new THREE.MeshBasicMaterial({
+          color: JELLY_PALETTE.sparkRim,
+          transparent: true,
+          opacity: 0.9,
         })
       );
-      const core = new THREE.Mesh(geos.bugCore, coreMat);
-      core.position.set(0, 0.16, 0.1);
-      this.visualGroup.add(core);
+      const irisRing = new THREE.Mesh(assets.sparkRing, irisRingMat);
+      irisRing.position.set(0, 0.03, 0.43);
+      irisRing.renderOrder = 2;
+      this.eyeRig.add(irisRing);
 
-      const wingMat = new THREE.MeshBasicMaterial({
-        color: 0xc084fc,
-        transparent: true,
-        opacity: 0.72,
-        side: THREE.DoubleSide,
-      });
-      this.ownedMaterials.push(wingMat);
-
-      const wingConfigs = [
-        { x: 0.42, z: 0.15, rz: -1.1 },
-        { x: -0.42, z: 0.15, rz: 1.1 },
-        { x: 0.36, z: -0.25, rz: -1.35 },
-        { x: -0.36, z: -0.25, rz: 1.35 },
-      ];
-      for (const wc of wingConfigs) {
-        const wing = new THREE.Mesh(geos.bugWing, wingMat);
-        wing.position.set(wc.x, 0.1, wc.z);
-        wing.rotation.z = wc.rz;
-        wing.rotation.x = 0.25;
-        this.visualGroup.add(wing);
-        this.animatedParts.push(wing);
+      // 4 条环绕跳动的简短折线电弧
+      const arcMat = this.registerBasicFlashMat(
+        new THREE.MeshBasicMaterial({
+          color: JELLY_PALETTE.sparkRim,
+          transparent: true,
+          opacity: 0.92,
+        })
+      );
+      for (let i = 0; i < 4; i++) {
+        const arc = new THREE.Mesh(assets.zigzagArc, arcMat);
+        const a = (i / 4) * Math.PI * 2;
+        arc.position.set(Math.cos(a) * 0.56, Math.sin(a) * 0.48, (i % 2 === 0 ? 1 : -1) * 0.14);
+        arc.rotation.set(i * 0.9, i * 1.1, a + Math.PI * 0.5);
+        this.visualGroup.add(arc);
+        this.sparkArcs.push(arc);
       }
       return;
     }
 
-    // 能量聚合体 (crystal): large glowing core + 6 orbiting crystal shards + rotating energy ring
-    const coreMat = this.registerStandardMat(
-      new THREE.MeshStandardMaterial({
-        color: 0x3b0764,
-        emissive: 0x9333ea,
-        emissiveIntensity: 1.35,
-        roughness: 0.15,
-        metalness: 0.75,
-        flatShading: true,
+    // 护甲怪 · 棱镜盾灵（Shield Sprite）& Boss 两侧双核（role === 'core'）
+    const isBossCore = this.role === 'core';
+    const bodyMat = this.registerJellyMat(
+      assets.createJellyMaterial({
+        color: isBossCore ? JELLY_PALETTE.lordAccent : JELLY_PALETTE.shieldBody,
+        rimColor: isBossCore ? JELLY_PALETTE.lordRim : JELLY_PALETTE.shieldRim,
+        accentColor: isBossCore ? JELLY_PALETTE.lordBody : JELLY_PALETTE.shieldAccent,
+        opacity: 0.8,
+        skirtWave: 0.16,
+        wobbleAmp: 0.82,
+        phase: this.bobPhase,
       })
     );
-    const core = new THREE.Mesh(geos.crystalCore, coreMat);
-    this.visualGroup.add(core);
-    this.animatedParts.push(core);
+    const body = new THREE.Mesh(assets.unitSphere, bodyMat);
+    body.scale.set(0.68, 0.66, 0.66);
+    body.renderOrder = 1;
+    this.visualGroup.add(body);
 
-    const innerMat = new THREE.MeshBasicMaterial({
-      color: 0x38e8ff,
-      wireframe: true,
-      transparent: true,
-      opacity: 0.75,
-    });
-    this.ownedMaterials.push(innerMat);
-    const inner = new THREE.Mesh(geos.crystalInner, innerMat);
-    inner.scale.setScalar(2.2);
-    this.visualGroup.add(inner);
-    this.animatedParts.push(inner);
-
-    const shardOrbit = new THREE.Group();
-    const shardMat = this.registerStandardMat(
-      new THREE.MeshStandardMaterial({
-        color: 0x38bdf8,
-        emissive: 0x0ea5e9,
-        emissiveIntensity: 1.1,
-        roughness: 0.2,
-        metalness: 0.8,
-        flatShading: true,
+    const coreMat = this.registerBasicFlashMat(
+      new THREE.MeshBasicMaterial({
+        color: isBossCore ? 0xe0f2fe : JELLY_PALETTE.shieldCore,
       })
     );
-    for (let i = 0; i < 6; i++) {
-      const angle = (i / 6) * Math.PI * 2;
-      const shard = new THREE.Mesh(geos.crystalShard, shardMat);
-      shard.position.set(
-        Math.cos(angle) * 0.98,
-        Math.sin(angle * 2) * 0.35,
-        Math.sin(angle) * 0.98
+    this.coreMesh = new THREE.Mesh(assets.coreSphere, coreMat);
+    this.baseCoreScale = 1.02;
+    this.coreMesh.scale.setScalar(this.baseCoreScale);
+    this.coreMesh.renderOrder = 0;
+    this.visualGroup.add(this.coreMesh);
+
+    if (isBossCore) {
+      const coreEye = buildJellyEye(1.1);
+      coreEye.position.set(0, 0.04, 0.57);
+      this.eyeRig.add(coreEye);
+      this.eyes.push(coreEye);
+
+      const coreRingMat = this.registerBasicFlashMat(
+        new THREE.MeshBasicMaterial({
+          color: JELLY_PALETTE.lordRim,
+          transparent: true,
+          opacity: 0.85,
+        })
       );
-      shard.scale.set(0.65, 1.5, 0.65);
-      shard.rotation.set(angle, angle * 0.5, 0.4);
-      shardOrbit.add(shard);
-    }
-    this.visualGroup.add(shardOrbit);
-    this.animatedParts.push(shardOrbit);
+      const coreRing = new THREE.Mesh(assets.haloRing, coreRingMat);
+      coreRing.scale.setScalar(1.08);
+      this.visualGroup.add(coreRing);
+      this.animatedParts.push(coreRing);
+    } else {
+      const leftEye = buildJellyEye(0.82);
+      leftEye.position.set(-0.22, 0.09, 0.56);
+      leftEye.rotation.y = -0.18;
+      this.eyeRig.add(leftEye);
+      this.eyes.push(leftEye);
 
-    const ringMat = new THREE.MeshBasicMaterial({
-      color: 0xf43f5e,
-      transparent: true,
-      opacity: 0.6,
-    });
-    this.ownedMaterials.push(ringMat);
-    const ring = new THREE.Mesh(geos.crystalRing, ringMat);
-    ring.rotation.x = Math.PI * 0.42;
-    this.visualGroup.add(ring);
-    this.animatedParts.push(ring);
+      const rightEye = buildJellyEye(0.82);
+      rightEye.position.set(0.22, 0.09, 0.56);
+      rightEye.rotation.y = 0.18;
+      this.eyeRig.add(rightEye);
+      this.eyes.push(rightEye);
+    }
+  }
+
+  /** 定时眨眼缩放动画（scale.y: 1 → 0.08 → 1） */
+  private updateEyeBlink(dt: number): void {
+    if (this.eyes.length === 0) return;
+
+    let blinkScaleY = 1;
+    if (this.blinkElapsed >= 0) {
+      this.blinkElapsed += dt;
+      const p = this.blinkElapsed / this.blinkDuration;
+      if (p >= 1) {
+        this.blinkElapsed = -1;
+        this.blinkWait = 2.2 + Math.random() * 2.8;
+      } else {
+        const closeT = Math.sin(p * Math.PI);
+        blinkScaleY = 1 - closeT * 0.92;
+      }
+    } else {
+      this.blinkWait -= dt;
+      if (this.blinkWait <= 0) {
+        this.blinkElapsed = 0;
+      }
+    }
+
+    // 蓄力弱点时眼睛略微睁大增加压迫感与识别度
+    const wide = this.weak ? 1.12 : 1;
+    const baseScale = this.role === 'lord' ? 1.18 : this.type === 'bug' ? 1.36 : this.type === 'eye' ? 0.92 : this.role === 'core' ? 1.1 : 0.82;
+    for (let i = 0; i < this.eyes.length; i++) {
+      const s = this.role === 'lord' && i > 0 ? 0.72 : baseScale;
+      this.eyes[i].scale.set(s * wide, s * wide * blinkScaleY, s);
+    }
   }
 
   private animateModel(dt: number): void {
-    if (this.type === 'eye') {
-      const shell = this.animatedParts[0];
-      const halo = this.animatedParts[1];
-      if (shell) {
-        shell.rotation.y += dt * 0.9;
-        shell.rotation.x += dt * 0.5;
-        const pulse = 1 + Math.sin(this.age * 3.8 + this.bobPhase) * 0.09;
-        shell.scale.setScalar(pulse);
-      }
+    this.updateEyeBlink(dt);
+
+    // 内部发光核心呼吸脉动
+    if (this.coreMesh) {
+      const pulseSpeed = this.type === 'bug' ? 9.5 : this.weak ? 11.0 : 3.6;
+      const pulse = 1 + Math.sin(this.age * pulseSpeed + this.bobPhase) * 0.12;
+      this.coreMesh.scale.setScalar(this.baseCoreScale * pulse);
+    }
+
+    if (this.type === 'eye' && this.role !== 'lord') {
+      const halo = this.animatedParts[0];
       if (halo) {
-        halo.rotation.z += dt * 1.8;
-        halo.rotation.y += dt * 0.6;
+        halo.rotation.z += dt * 1.4;
+        halo.position.y = 0.72 + Math.sin(this.age * 3.2 + this.bobPhase) * 0.06;
       }
       return;
     }
 
     if (this.type === 'bug') {
-      const flap = Math.sin(this.age * 24 + this.strafePhase) * 0.35;
-      for (let i = 0; i < this.animatedParts.length; i++) {
-        const wing = this.animatedParts[i];
-        const side = i % 2 === 0 ? -1 : 1;
-        wing.rotation.z = side * (1.15 + flap);
+      // 折线电弧高频跳跃与随机闪烁（纯整数哈希，零 GC）
+      this.sparkJitterTimer -= dt;
+      if (this.sparkJitterTimer <= 0) {
+        const charging = this.state === 'attacking' && this.attackTimer < 0.6;
+        this.sparkJitterTimer = charging ? 0.045 : 0.075;
+        this.sparkSeed = (this.sparkSeed * 1664525 + 1013904223) | 0;
+        for (let i = 0; i < this.sparkArcs.length; i++) {
+          const arc = this.sparkArcs[i];
+          const h = ((this.sparkSeed >>> (i * 5)) & 31) / 31;
+          arc.visible = charging ? true : h > 0.2;
+          const a = (i / this.sparkArcs.length) * Math.PI * 2 + h * 1.8 + this.age * 3.5;
+          const r = 0.56 + h * 0.14;
+          arc.position.set(Math.cos(a) * r, Math.sin(a) * r * 0.9, (h - 0.5) * 0.36);
+          arc.rotation.set(h * 3.1, a, h * 6.2);
+          arc.scale.setScalar(0.8 + h * 0.45);
+        }
       }
-      this.visualGroup.rotation.z = Math.cos(this.age * 4.6 + this.strafePhase) * 0.22;
+      const optionalShell = this.animatedParts[0];
+      if (optionalShell) {
+        optionalShell.rotation.y += dt * 3.2;
+        optionalShell.rotation.x += dt * 2.1;
+      }
+      this.visualGroup.rotation.z = Math.cos(this.age * 5.2 + this.strafePhase) * 0.16;
       return;
     }
 
-    // crystal
-    const [core, inner, shardOrbit, ring] = this.animatedParts;
-    const speedBoost = this.health < this.maxHealth * 0.5 ? 1.8 : 1;
-    if (core) {
-      core.rotation.y += dt * 1.1 * speedBoost;
-      core.rotation.x += dt * 0.6 * speedBoost;
-    }
-    if (inner) {
-      inner.rotation.y -= dt * 1.6 * speedBoost;
-    }
-    if (shardOrbit) {
-      shardOrbit.rotation.y += dt * 1.45 * speedBoost;
-      shardOrbit.rotation.z = Math.sin(this.age * 1.5) * 0.25;
-    }
+    // crystal / core 轻柔旋转光环
+    const ring = this.animatedParts[0];
     if (ring) {
-      ring.rotation.z -= dt * 2.1 * speedBoost;
+      ring.rotation.z -= dt * (this.health < this.maxHealth * 0.5 ? 2.4 : 1.35);
+      ring.rotation.x = Math.sin(this.age * 1.4) * 0.22;
     }
   }
 }

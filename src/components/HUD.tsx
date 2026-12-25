@@ -11,7 +11,8 @@ interface HUDProps {
   onPulse: () => void;
   onPause: () => void;
   onRecalibrate: () => void;
-  onToggleDebug: () => void;
+  onOpenBestiary: () => void;
+  onToggleDebug?: () => void;
 }
 
 export const HUD: React.FC<HUDProps> = ({
@@ -21,6 +22,7 @@ export const HUD: React.FC<HUDProps> = ({
   onPulse,
   onPause,
   onRecalibrate,
+  onOpenBestiary,
   onToggleDebug,
 }) => {
   const classic = useGameStore((s) => s.mode === 'classic');
@@ -94,7 +96,7 @@ export const HUD: React.FC<HUDProps> = ({
   const isLowHealth = healthPct <= 30;
   const isLowTime = !endless && seconds <= 10;
   // 弹药栏显示本局已开启的射击选项，换弹期间优先显示进度。
-  const fireMode = autoFire ? (aimAssist ? '自动 · 辅助' : '自动射击') : (aimAssist ? '辅助瞄准' : '脉冲步枪');
+  const fireMode = autoFire ? (aimAssist ? '自动 · 辅助' : '自动射击') : (aimAssist ? '辅助瞄准' : '霓虹脉冲');
 
   return (
     <div className="hud-root">
@@ -172,23 +174,40 @@ export const HUD: React.FC<HUDProps> = ({
             <button
               type="button"
               className="icon-btn"
+              title="怪物图鉴"
+              aria-label="怪物图鉴"
+              onClick={onOpenBestiary}
+            >
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
+                <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" />
+              </svg>
+            </button>
+            <button
+              type="button"
+              className="icon-btn"
               title="重新校准视角 (C)"
+              aria-label="重新校准视角"
               onClick={onRecalibrate}
             >
               ⌖
             </button>
-            <button
-              type="button"
-              className="icon-btn"
-              title="调试面板 (D)"
-              onClick={onToggleDebug}
-            >
-              ⚙
-            </button>
+            {onToggleDebug && (
+              <button
+                type="button"
+                className="icon-btn"
+                title="调试面板 (D)"
+                aria-label="调试面板"
+                onClick={onToggleDebug}
+              >
+                ⚙
+              </button>
+            )}
             <button
               type="button"
               className="icon-btn"
               title="暂停 (Esc)"
+              aria-label="暂停"
               onClick={onPause}
             >
               ⏸
@@ -202,7 +221,7 @@ export const HUD: React.FC<HUDProps> = ({
         {boss ? (
           <div className="wave-banner boss-banner">
             <div className="boss-title">
-              <strong>裂隙领主</strong>
+              <strong>次元大眼领主</strong>
               <span>{boss.hint}</span>
             </div>
             <progress aria-label="领主生命" max={boss.max} value={boss.hp} />

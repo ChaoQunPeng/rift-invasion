@@ -1,11 +1,4 @@
-import { type Texture, VideoTexture } from 'three';
 import type { PermissionStatus } from '../types/game';
-
-export interface RiftFeed {
-  texture: Texture;
-  cropX: number;
-  cropY: number;
-}
 
 export interface CameraStartResult {
   status: PermissionStatus;
@@ -23,8 +16,6 @@ export class CameraBackground {
   private stream: MediaStream | null = null;
   private active = false;
 
-  private texture: VideoTexture | null = null;
-  private readonly feedInfo: RiftFeed = { texture: null as unknown as Texture, cropX: 1, cropY: 1 };
   private readonly sample = this.createLightSampler();
   private sampleIn = 0;
   private light = 1.1;
@@ -59,25 +50,7 @@ export class CameraBackground {
     return this.light;
   }
 
-  /** 只有折射实验需要上传视频纹理，等待首帧解码后创建，并同步计算居中裁剪比例。 */
-  riftFeed(): RiftFeed | null {
-    const video = this.videoElement;
-    if (!this.active || !video || video.readyState < 2 || !video.clientHeight || !video.videoHeight) {
-      return null;
-    }
-    const texture = (this.texture ??= new VideoTexture(video));
-    const ratio = (video.clientWidth / video.clientHeight) / (video.videoWidth / video.videoHeight);
-    this.feedInfo.texture = texture;
-    this.feedInfo.cropX = Math.min(1, ratio);
-    this.feedInfo.cropY = Math.min(1, 1 / ratio);
-    return this.feedInfo;
-  }
-
   public attachVideoElement(video: HTMLVideoElement | null): void {
-    if (video !== this.videoElement) {
-      this.texture?.dispose();
-      this.texture = null;
-    }
     this.videoElement = video;
     if (video && this.stream) {
       this.bindStreamToVideo(video, this.stream);
@@ -169,8 +142,6 @@ export class CameraBackground {
   }
 
   public stop(): void {
-    this.texture?.dispose();
-    this.texture = null;
     this.sampleIn = 0;
     if (this.stream) {
       for (const track of this.stream.getTracks()) {

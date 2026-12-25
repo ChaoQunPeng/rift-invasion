@@ -22,7 +22,7 @@ export const ResultScreen: React.FC<ResultScreenProps> = ({
   const timeout = useGameStore(s => s.timeRemaining === 0);
   // 经典模式要求限时击杀，区分超时和生命耗尽。
   const title = training ? '训练结束' : mode === 'endless' ? `抵达第 ${endlessWave(getFinalStats().survivalTime)} 波` : victory
-    ? (classic ? '裂隙领主已击败' : '成功守住空间防线！')
+    ? (classic ? '次元大眼领主已击败' : '成功守住空间防线！')
     : (classic && timeout ? '超时 · 领主未被击败' : '防线失守');
   const stats = getFinalStats();
   const accuracy =

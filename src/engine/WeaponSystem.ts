@@ -73,46 +73,52 @@ export class WeaponSystem {
     // Positioned at lower-right foreground of camera view
     this.weaponGroup.position.set(0.24, -0.27, -0.52);
 
-    // Build procedural futuristic pulse emitter
+    // Build procedural sleek neon jelly pulse emitter
     const bodyMat = this.bodyMat = new THREE.MeshStandardMaterial({
-      color: 0x0f172a,
-      roughness: 0.35,
-      metalness: 0.85,
+      color: 0x1e1b4b,
+      roughness: 0.22,
+      metalness: 0.45,
     });
     const accentMat = new THREE.MeshStandardMaterial({
-      color: 0x1e293b,
-      roughness: 0.4,
-      metalness: 0.7,
+      color: 0x312e81,
+      roughness: 0.28,
+      metalness: 0.35,
+      transparent: true,
+      opacity: 0.88,
     });
     this.energyRailMat = new THREE.MeshStandardMaterial({
-      color: 0x38e8ff,
-      emissive: 0x06b6d4,
-      emissiveIntensity: 1.8,
-      roughness: 0.2,
+      color: 0x67e8f9,
+      emissive: 0x22d3ee,
+      emissiveIntensity: 1.9,
+      roughness: 0.15,
     });
 
-    // Main receiver chassis
-    const chassis = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.09, 0.38), bodyMat);
+    // Rounded capsule receiver chassis (friendlier neon toy-blaster silhouette)
+    const chassis = new THREE.Mesh(new THREE.CapsuleGeometry(0.052, 0.26, 6, 12), bodyMat);
+    chassis.rotation.x = Math.PI / 2;
     this.weaponGroup.add(chassis);
 
-    // Top holographic shroud
-    const shroud = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.032, 0.28), accentMat);
-    shroud.position.set(0, 0.055, -0.02);
+    // Top translucent glowing jelly core window
+    const shroud = new THREE.Mesh(new THREE.CapsuleGeometry(0.032, 0.16, 4, 10), accentMat);
+    shroud.rotation.x = Math.PI / 2;
+    shroud.position.set(0, 0.048, -0.02);
     this.weaponGroup.add(shroud);
 
-    // Left & right plasma rails
-    const railGeo = new THREE.BoxGeometry(0.016, 0.022, 0.36);
+    // Left & right rounded neon plasma rails
+    const railGeo = new THREE.CylinderGeometry(0.011, 0.011, 0.31, 8);
     const leftRail = new THREE.Mesh(railGeo, this.energyRailMat);
-    leftRail.position.set(-0.058, 0.015, -0.06);
+    leftRail.rotation.x = Math.PI / 2;
+    leftRail.position.set(-0.056, 0.01, -0.05);
     this.weaponGroup.add(leftRail);
 
     const rightRail = new THREE.Mesh(railGeo, this.energyRailMat);
-    rightRail.position.set(0.058, 0.015, -0.06);
+    rightRail.rotation.x = Math.PI / 2;
+    rightRail.position.set(0.056, 0.01, -0.05);
     this.weaponGroup.add(rightRail);
 
-    // Barrel emitter ring
+    // Glowing jelly barrel emitter ring
     const barrelRing = new THREE.Mesh(
-      new THREE.TorusGeometry(0.042, 0.008, 8, 20),
+      new THREE.TorusGeometry(0.046, 0.011, 10, 24),
       this.energyRailMat
     );
     barrelRing.position.set(0, 0.01, -0.22);
@@ -123,7 +129,7 @@ export class WeaponSystem {
     this.muzzleAnchor.position.set(0, 0.01, -0.25);
     this.weaponGroup.add(this.muzzleAnchor);
 
-    // Muzzle flash star
+    // Muzzle flash glowing bubble star
     const flashMat = new THREE.MeshBasicMaterial({
       color: 0x67e8f9,
       transparent: true,
@@ -131,7 +137,7 @@ export class WeaponSystem {
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
-    this.muzzleFlashMesh = new THREE.Mesh(new THREE.OctahedronGeometry(0.07, 0), flashMat);
+    this.muzzleFlashMesh = new THREE.Mesh(new THREE.SphereGeometry(0.075, 10, 8), flashMat);
     this.muzzleFlashMesh.position.set(0, 0.01, -0.26);
     this.weaponGroup.add(this.muzzleFlashMesh);
 
@@ -249,14 +255,14 @@ export class WeaponSystem {
 
     // Pulse weapon rail color when reloading or low ammo
     if (this.isReloading) {
-      this.energyRailMat.emissive.setHex(0xa855f7);
-      this.energyRailMat.emissiveIntensity = 1.2 + Math.sin(this.idleTime * 16) * 0.8;
+      this.energyRailMat.emissive.setHex(0xc084fc);
+      this.energyRailMat.emissiveIntensity = 1.3 + Math.sin(this.idleTime * 16) * 0.7;
     } else if (this.ammo <= this.maxAmmo * 0.2) {
-      this.energyRailMat.emissive.setHex(0xf43f5e);
-      this.energyRailMat.emissiveIntensity = 1.5;
+      this.energyRailMat.emissive.setHex(0xf472b6);
+      this.energyRailMat.emissiveIntensity = 1.65;
     } else {
-      this.energyRailMat.emissive.setHex(0x06b6d4);
-      this.energyRailMat.emissiveIntensity = 1.8;
+      this.energyRailMat.emissive.setHex(0x22d3ee);
+      this.energyRailMat.emissiveIntensity = 1.9;
     }
 
     return { shot, reloadStarted, reloadCompleted };

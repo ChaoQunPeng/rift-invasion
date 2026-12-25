@@ -31,7 +31,7 @@ describe('GameState 纯逻辑与存档兼容', () => {
     it('空值、损坏 JSON 或非对象内容安全回退默认值', () => {
       for (const raw of [null, '', '{broken', 'null', '123', '[]']) {
         const profile = parseProfile(raw);
-        expect(profile.mode).toBe('survival');
+        expect(profile.mode).toBe('endless');
         expect(profile.records).toEqual({ survival: 0, classic: 0, training: 0, endless: 0 });
         expect(profile.discovered).toEqual([]);
       }
@@ -64,7 +64,7 @@ describe('GameState 纯逻辑与存档兼容', () => {
         longest: -5,
       });
       const profile = parseProfile(corrupted);
-      expect(profile.mode).toBe('survival');
+      expect(profile.mode).toBe('endless');
       expect(profile.controlMode).toBe('ar');
       expect(profile.records).toEqual({ survival: 0, classic: 0, training: 0, endless: 300 });
       expect(profile.longest).toBe(0);

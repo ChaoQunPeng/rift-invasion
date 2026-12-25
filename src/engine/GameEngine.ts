@@ -1,5 +1,5 @@
 import { discover, endlessWave } from '../state/GameState';
-import { disposeBugArmor, prepareBug } from './BugArmor';
+import { disposeBugArmor } from './BugArmor';
 import { matchDuration, GAME_DURATION, MAX_HEALTH, useGameStore } from '../state/GameState';
 import type { ControlMode, QualityLevel } from '../types/game';
 import { AudioManager } from './AudioManager';
@@ -118,8 +118,6 @@ export class GameEngine {
       this.sceneManager.setDesktopEnvVisible(true);
     }
 
-    const bugModel = await prepareBug(store.detailedBug);
-    useGameStore.setState({ bugModel });
     this.startNewMatch();
   }
 
@@ -166,7 +164,7 @@ export class GameEngine {
     this.comboRemaining = 0;
 
     this.enemyManager.reset();
-    this.weaponSystem.reset(store.violet ? 0xbb86ff : store.gold ? 0xffbb33 : 0x0f172a);
+    this.weaponSystem.reset(store.violet ? 0xc084fc : store.gold ? 0xfbbf24 : 0x1e1b4b);
     this.weaponSystem.setInfiniteAmmo(store.debugNoReload);
     this.reloadHudAccum = 0;
     this.particles.clear();
@@ -452,6 +450,7 @@ export class GameEngine {
 
         // Update VFX & ambient dust
         this.particles.update(dt);
+        this.particles.updateRifts(dt);
         this.sceneManager.update(dt, this.elapsedTotal);
 
         // Throttled radar & offscreen edge indicator update (~15 Hz)
@@ -468,12 +467,6 @@ export class GameEngine {
           store.pruneDamageNumbers(now);
         }
       }
-    }
-
-    // 只有活动画面需要视频折射，暂停保留位置和进度。
-    if (phase === 'playing' || phase === 'paused') {
-      const refract = store.refraction && this.sceneManager.getQuality() !== 'low';
-      this.particles.updateRifts(phase === 'paused' ? 0 : dt, refract ? this.cameraBg.riftFeed() : null);
     }
 
     // Throttled debug telemetry (~6 Hz)
@@ -525,7 +518,8 @@ export class GameEngine {
     let shieldAbsorbed = false;
     for (const hit of impacts) {
       const { enemy, point, isCrit, shieldHit } = hit;
-      if (!pulse) this.particles.spawnBeam(hit.origin, point, true);
+      const beamColor = shieldHit ? 0xf9a8d4 : isCrit ? 0xfacc15 : 0x22d3ee;
+      if (!pulse) this.particles.spawnBeam(hit.origin, point, true, beamColor);
       if (isCrit) crits++;
       if (shieldHit === 'break') shieldBroken = true;
       else if (shieldHit === 'absorb') shieldAbsorbed = true;
@@ -533,7 +527,7 @@ export class GameEngine {
       if (hit.visible) {
         store.pushDamageNumber({ value: hit.damage, x: hit.screenX, y: hit.screenY, isCrit, shieldHit });
       }
-      this.particles.spawnHitSparks(point, shieldHit ? 0x5dcfff : isCrit ? 0xfbbf24 : 0x38e8ff);
+      this.particles.spawnHitSparks(point, shieldHit ? 0xf9a8d4 : isCrit ? 0xfacc15 : 0x67e8f9);
 
       if (!hit.isKill) continue;
       kills++;
@@ -546,7 +540,7 @@ export class GameEngine {
         this.health = Math.min(MAX_HEALTH, this.health + 5 * store.levels.drain);
       }
       score += Math.round(enemy.config.scoreValue * comboMultiplier(combo));
-      const color = enemy.type === 'eye' ? 0xf43f5e : enemy.type === 'bug' ? 0xc084fc : 0x38e8ff;
+      const color = enemy.role === 'lord' ? 0xe879f9 : enemy.type === 'eye' ? 0x22d3ee : enemy.type === 'bug' ? 0xfb923c : 0xf472b6;
       this.particles.spawnDeathExplosion(enemy.root.position, color);
       this.audio.playEnemyDeath(enemy.root.position);
       if (enemy.role === 'lord') victory = true;

@@ -22,12 +22,8 @@ export const DebugPanel: React.FC<DebugPanelProps> = ({
   const cameraPermission = useGameStore((s) => s.cameraPermission);
   const orientationPermission = useGameStore((s) => s.orientationPermission);
   const cameraActive = useGameStore((s) => s.cameraActive);
-  const bugModel = useGameStore(s => s.bugModel);
-  const refraction = useGameStore(s => s.refraction);
   const debugNoReload = useGameStore((s) => s.debugNoReload);
 
-  // 折射依赖视频流，中途降画质后仍保留用户选择。
-  const refractionStatus = !cameraActive ? '无摄像头' : telemetry.quality === 'low' ? '低画质停用' : '开启';
   const fmt = (v: number | null) => (v === null ? 'null' : `${v.toFixed(1)}°`);
 
   return (
@@ -43,7 +39,6 @@ export const DebugPanel: React.FC<DebugPanelProps> = ({
         <div>
           FPS: <strong>{telemetry.fps}</strong> ({telemetry.quality.toUpperCase()})
         </div>
-        <div>异虫模型 · {bugModel}</div>
         <div>
           存活怪物: <strong>{telemetry.enemyCount}</strong>
         </div>
@@ -86,14 +81,6 @@ export const DebugPanel: React.FC<DebugPanelProps> = ({
           onClick={() => onToggleNoReload(!debugNoReload)}
         >
           无需换弹：{debugNoReload ? '开' : '关'}
-        </button>
-        <button
-          type="button"
-          className={`debug-btn debug-btn-wide ${refraction ? 'active' : ''}`}
-          aria-pressed={refraction}
-          onClick={() => useGameStore.setState({ refraction: !refraction })}
-        >
-          折射实验 · {refraction ? refractionStatus : '关闭'}
         </button>
         <button type="button" className="debug-btn debug-btn-wide" onClick={onRecalibrate}>
           重新校准

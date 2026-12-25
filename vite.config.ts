@@ -5,6 +5,7 @@ import basicSsl from '@vitejs/plugin-basic-ssl';
 const useHttps = process.env.VITE_HTTPS === 'true';
 
 export default defineConfig({
+  base: './',
   plugins: [
     react(),
     ...(useHttps ? [basicSsl()] : []),

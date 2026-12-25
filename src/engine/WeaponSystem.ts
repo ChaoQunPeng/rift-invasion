@@ -24,6 +24,38 @@ export interface ShotOutcome {
   missPoint?: THREE.Vector3;
 }
 
+export interface WeaponLayout {
+  x: number;
+  y: number;
+  z: number;
+  scale: number;
+  pitch: number;
+  yaw: number;
+}
+
+/**
+ * 根据相机视口宽高比计算武器挂点。
+ * PerspectiveCamera 固定垂直 FOV，竖屏时水平视锥收窄，
+ * 需要将枪模按视锥宽度回拉、适度缩放并抬升高度，避免右侧裁切或被底部弹药栏遮挡。
+ */
+export function computeWeaponLayout(aspect: number, fovDeg: number, out: WeaponLayout): WeaponLayout {
+  const safeAspect = Number.isFinite(aspect) && aspect > 0 ? aspect : 1;
+  const halfTan = Math.tan(THREE.MathUtils.degToRad(fovDeg * 0.5));
+  const portrait = THREE.MathUtils.clamp((1.25 - safeAspect) / (1.25 - 0.5), 0, 1);
+  const t = portrait * portrait * (3 - 2 * portrait);
+
+  const z = THREE.MathUtils.lerp(-0.52, -0.56, t);
+  const halfW = -z * halfTan * Math.max(safeAspect, 0.35);
+
+  out.x = Math.min(0.24, halfW * THREE.MathUtils.lerp(0.64, 0.6, t));
+  out.y = THREE.MathUtils.lerp(-0.27, -0.178, t);
+  out.z = z;
+  out.scale = THREE.MathUtils.lerp(1, 0.72, t);
+  out.pitch = THREE.MathUtils.lerp(0, 0.06, t);
+  out.yaw = THREE.MathUtils.lerp(0, 0.21, t);
+  return out;
+}
+
 // 自动开火只认准星直击，辅助模式只修正手动射击的擦边弹。
 type FireMode = 'manual' | 'assisted' | 'auto';
 const ASSIST_ANGLE = THREE.MathUtils.degToRad(1.5);
@@ -58,6 +90,9 @@ export class WeaponSystem {
   private recoilOffset = 0;
   private flashTimer = 0;
   private idleTime = 0;
+  private readonly layout: WeaponLayout = { x: 0.24, y: -0.27, z: -0.52, scale: 1, pitch: 0, yaw: 0 };
+  private lastAspect = -1;
+  private lastFov = -1;
 
   // Reusable vectors
   private readonly muzzleWorld = new THREE.Vector3();
@@ -142,6 +177,18 @@ export class WeaponSystem {
     this.weaponGroup.add(this.muzzleFlashMesh);
 
     this.camera.add(this.weaponGroup);
+    this.updateLayout();
+  }
+
+  /** 视口比例变化时同步武器挂点，保证竖屏与横屏都能完整展示枪身。 */
+  public updateLayout(): void {
+    const aspect = this.camera.aspect;
+    const fov = this.camera.fov;
+    if (aspect === this.lastAspect && fov === this.lastFov) return;
+    this.lastAspect = aspect;
+    this.lastFov = fov;
+    computeWeaponLayout(aspect, fov, this.layout);
+    this.applyWeaponPose(0, 0, 0);
   }
 
   public getAmmo(): number {
@@ -191,6 +238,7 @@ export class WeaponSystem {
     this.triggerHeld = false;
     this.recoilOffset = 0;
     this.flashTimer = 0;
+    this.applyWeaponPose(0, 0, 0);
   }
 
   public update(
@@ -222,6 +270,7 @@ export class WeaponSystem {
     }
 
     // Update weapon animation (sway, recoil kickback, reload tilt)
+    this.updateLayout();
     this.recoilOffset = THREE.MathUtils.lerp(this.recoilOffset, 0, Math.min(1, dt * 16));
     const swayX = Math.sin(this.idleTime * 1.8) * 0.005;
     const swayY = Math.cos(this.idleTime * 3.6) * 0.004;
@@ -230,16 +279,7 @@ export class WeaponSystem {
       ? Math.sin(this.getReloadProgress() * Math.PI) * 0.45
       : 0;
 
-    this.weaponGroup.position.set(
-      0.24 + swayX,
-      -0.27 + swayY - reloadTilt * 0.12,
-      -0.52 + this.recoilOffset
-    );
-    this.weaponGroup.rotation.set(
-      this.recoilOffset * 1.4 - reloadTilt * 0.8,
-      0,
-      reloadTilt * 0.35
-    );
+    this.applyWeaponPose(swayX, swayY, reloadTilt);
 
     // Muzzle flash fade
     const flashMat = this.muzzleFlashMesh.material as THREE.MeshBasicMaterial;
@@ -301,6 +341,21 @@ export class WeaponSystem {
         }
       }
     });
+  }
+
+  private applyWeaponPose(swayX: number, swayY: number, reloadTilt: number): void {
+    const { x, y, z, scale, pitch, yaw } = this.layout;
+    this.weaponGroup.position.set(
+      x + swayX * scale,
+      y + swayY * scale - reloadTilt * 0.12 * scale,
+      z + this.recoilOffset * scale
+    );
+    this.weaponGroup.rotation.set(
+      pitch + this.recoilOffset * 1.4 - reloadTilt * 0.8,
+      yaw,
+      reloadTilt * 0.35
+    );
+    this.weaponGroup.scale.setScalar(scale);
   }
 
   /** 找到与准星角距最小的目标边缘，只向内修正少许，保持摄像头朝向不变。 */

@@ -631,6 +631,7 @@ export class GameEngine {
   private readonly onResize = (): void => {
     const { aspect } = this.sceneManager.resize();
     this.cameraController.setAspect(aspect);
+    this.weaponSystem.updateLayout();
   };
 
   private readonly onVisibilityChange = (hidden: boolean): void => {

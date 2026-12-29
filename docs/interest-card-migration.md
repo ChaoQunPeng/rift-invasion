@@ -1,25 +1,26 @@
 # 《异界入侵》抖音兴趣卡迁移交接
 
-**当前进度**　独立兴趣卡草稿已在一台 iPhone 的抖音单卡预览中显示后置相机、透明 3D 精灵和准星，已收到体感数据。当前落地页是单目标靶场。下一步是用原版战斗引擎替换靶场逻辑，保留已跑通的相机和画布接入方式。
+**当前进度**　第一阶段无尽模式已在本地接入，尚未同步到抖音，也未构建或真机验收。下方真机记录仅适用于之前的单目标靶场。
 
-## 下次开始时
+## 四端隔离约定
 
-可将下面这段话直接交给开发助手。
-
-> 请先阅读 rift-invasion/docs/interest-card-migration.md 和两个工程适用的 AGENTS.md，核对当前源码与草稿状态，说明本轮迁移范围，等我确认再改。以原版 H5 为功能基准，在现有 rift-invasion-card 落地页迁移完整游戏。先完成第一阶段，保留原生相机叠加与体感，先不改信息流卡面，不改 H5，不新建草稿。每阶段说明实际完成项和未验证项，生成单卡真机预览供我体验。不主动运行自动化测试，不提审、不发布。
+- Web 保持根目录 Vite 入口、依赖、锁文件和部署流程。兴趣卡只在 `platforms/douyin-card/` 内使用 Taro、画布专属 Three.js 和宿主能力。微信小程序、抖音小程序后续各自实现平台入口和适配器，不引用兴趣卡或 Web 适配器。
+- 共享规则以根目录 `src/engine/` 为源。兴趣卡沙箱无法直接读取仓库上层文件，在仓库根目录执行 `node scripts/sync-card-engine.mjs` 可刷新子工程 `src/engine/shared.ts`。这是单向源码同步，不会自动更新。不要手改生成文件。新增模块时核对依赖及画布资源的释放。
+- 兴趣卡 `GameEngine.ts` 编排战局，`wisp.ts` 管理画布、相机纹理与帧循环，`devices.ts` 和 `useCardPlatform.ts` 管理权限、传感器、输入和生命周期。跨端不共享设备句柄、渲染资源、存储或登录信息。音频、震动与存档留待各端独立适配。
+- 下一步先确认是否同步已有草稿生成真机预览。只同步兴趣卡目录，保留现有信息流卡面，不提审、不发布。
 
 ## 1. 工程定位
 
 | 项目 | 入口 |
 |---|---|
-| 原版 H5，迁移时只读 | `/Users/qf-fe/code/rift-invasion`，编写本文时 Git HEAD 为 `71ae7cc`，以当前工作树为准 |
-| 目标工程 | [rift-invasion-card](../../rift-invasion-card/)，绝对路径 `/Users/qf-fe/code/rift-invasion-card` |
+| 原版 H5，迁移时只读 | [仓库根目录](../)，编写本文时 Git HEAD 为 `71ae7cc`，以当前工作树为准 |
+| 目标工程 | [同仓库兴趣卡子工程](../platforms/douyin-card/)，沿用原测试草稿 |
 | 现有草稿 | [异界入侵·果冻精灵](https://creator.douyin.com/creator-micro/ai-application/project/detail/card_7724656964663577384_ext) |
 | 平台定位 | `card_7724656964663577384_ext`，`cardType=post`，开放域，`server_deploy_mode=none` |
 | 当前真机基线 | 草稿提交 `904a55e2afcec3a249642edaa6a9fae22156531a`，摘要「全屏实景与体感自动启动」 |
-| 开发环境 | 使用 Node 22。交接时 CLI 0.1.24，两个目标均声明 `@open-dy/threejs ^0.1.1`。开始前核对实际依赖和 CLI 版本 |
+| 开发环境 | 使用 Node 22。本次拉取使用 CLI 0.1.25，两个目标均声明 `@open-dy/threejs ^0.1.1`。开始前核对实际依赖和 CLI 版本 |
 
-只在目标工程根目录操作 CLI。先检查本地与云端差异，保留用户新增改动。不要用空模板覆盖当前工程。卡面代码位于 `opencard/src/`，落地页位于 `src/`，共享展示配置位于 `feed/feed-card.json`。当前从卡面点「全屏看精灵」进入落地页。
+在仓库根目录执行 `cd platforms/douyin-card` 后再操作项目 CLI。Web 继续使用根目录的依赖和构建入口。兴趣卡的本机绑定和技能目录由 CLI 管理，不纳入 Git。先检查本地与云端差异，保留用户新增改动。不要用空模板覆盖当前工程。卡面代码位于 `opencard/src/`，落地页位于 `src/`，共享展示配置位于 `feed/feed-card.json`。当前从卡面点「全屏看精灵」进入落地页。
 
 ## 2. 已验证的链路和剩余风险
 
@@ -33,9 +34,9 @@
 
 现有实现从以下三处开始阅读。
 
-- [落地页入口](../../rift-invasion-card/src/pages/index/index.tsx) 管理授权、显示隐藏、画布尺寸和控制按钮。保留首次进场尝试开启设备、拒绝后拖动瞄准、手动关闭后不擅自重开的行为。
-- [设备适配](../../rift-invasion-card/src/engine/devices.ts) 订阅陀螺仪与相机帧。只接收有效样本，退出时解绑并关闭设备。图像和传感器数据仅用于本机实时渲染。
-- [靶场渲染](../../rift-invasion-card/src/engine/wisp.ts) 通过 createScopedThreejs 创建画布专属实例。保留透明清屏、尺寸及释放逻辑。迁移后删除固定五个换位点、单球命中和独立计分，避免两套循环同时运行。
+- [落地页入口](../platforms/douyin-card/src/pages/index/index.tsx) 管理授权、显示隐藏、画布尺寸和控制按钮。保留首次进场尝试开启设备、拒绝后拖动瞄准、手动关闭后不擅自重开的行为。
+- [设备适配](../platforms/douyin-card/src/engine/devices.ts) 订阅陀螺仪与相机帧。只接收有效样本，退出时解绑并关闭设备。图像和传感器数据仅用于本机实时渲染。
+- [靶场渲染](../platforms/douyin-card/src/engine/wisp.ts) 通过 createScopedThreejs 创建画布专属实例。保留透明清屏、尺寸及释放逻辑。本地已移除固定五个换位点、单球命中和独立计分，避免两套循环同时运行。
 
 ## 3. 功能基准
 

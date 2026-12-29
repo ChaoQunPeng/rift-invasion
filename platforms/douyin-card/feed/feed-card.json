@@ -1,0 +1,19 @@
+{
+  "AppID": "tt7280043deccd71e201",
+  "CardAppID": "ttb2f4c4492cb9b19a22",
+  "PlanName": "信息流推荐 - 异界入侵果冻精灵",
+  "TemplateType": 5,
+  "TemplateStyleType": 6,
+  "DataFetchMode": "dynamic",
+  "CardBackgroundUrl": "https://lf-aihub.douyinpic.com/obj/developer/card_7703969601052379938_ext/ba2ef9c2f076.png",
+  "Button": "全屏看精灵",
+  "RecommendReasonPrefix": "异界入侵",
+  "RecommendReasonSuffix": "果冻精灵",
+  "PrimaryColor": "#09132b",
+  "ContentInfoList": [
+    {
+      "PageIndex": "pages/index/index",
+      "PageURL": ""
+    }
+  ]
+}

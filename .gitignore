@@ -46,3 +46,9 @@ Thumbs.db
 .vite/
 .cache/
 coverage/
+
+# 兴趣卡 CLI 的本机绑定、预览回执和自动安装的技能不随游戏源码提交。
+/platforms/douyin-card/.dycard/
+/platforms/douyin-card/.agents/
+/platforms/douyin-card/.claude/
+/platforms/douyin-card/.workbuddy/

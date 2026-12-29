@@ -13,3 +13,5 @@ dist-ssr
 .env.*
 coverage
 docs
+# Web 镜像只需要 H5 工程，排除兴趣卡源码及 CLI 本地数据。
+platforms/douyin-card/

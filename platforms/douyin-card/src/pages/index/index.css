@@ -1,0 +1,102 @@
+/* 宿主画布覆盖取景层。HUD 只在按钮上接管触摸，其余位置透传瞄准手势。 */
+.guard {
+  position: relative;
+  height: 100vh;
+  width: 100%;
+  overflow: hidden;
+  color: var(--white);
+  background: var(--bg-deep);
+  font-family: -apple-system, "PingFang SC", sans-serif;
+  font-size: 14PX;
+  user-select: none;
+}
+.guard view, .guard text { box-sizing: border-box; }
+.guard .home-screen, .guard .hud-root, .guard .modal-backdrop { z-index: 20; }
+.guard .modal-backdrop { padding-bottom: calc(18PX + var(--safe-bottom)); }
+.guard .modal-card { max-height: 100%; overflow-y: auto; background-color: rgba(17,25,52,.9); }
+/* 首页标题和操作共用纵向流，避免宿主忽略 H5 的计算外边距后按钮置顶。 */
+.guard .home-screen { padding: 0; overflow: hidden; }
+.guard-scroll {
+  position: absolute;
+  z-index: 2;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  bottom: env(safe-area-inset-bottom, 0px);
+  overflow-y: auto;
+}
+.guard-stack {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+}
+.guard-heading, .guard-menu, .guard-buttons {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 90%;
+  max-width: 400PX;
+  flex-shrink: 0;
+}
+/* 标题与菜单共享屏幕中线，余高按 3:5:4 分配，内容超高时由外层滚动。 */
+.guard-space { width: 100%; flex-shrink: 0; }
+.guard-before { flex-grow: 3; height: 4vh; }
+.guard-between { flex-grow: 5; height: 6vh; }
+.guard-after { flex-grow: 4; height: 4vh; }
+.guard-heading { gap: 1vh; }
+.guard-menu { gap: 3vh; }
+.guard-buttons { width: 88%; max-width: 320PX; gap: 1.6vh; }
+.guard-buttons .btn-primary, .guard-buttons .btn-secondary {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  padding: 0;
+}
+.guard-buttons .btn-primary { font-size: 19PX; letter-spacing: 2PX; }
+.guard-menu .safety-notice {
+  width: 100%;
+  max-width: 340PX;
+  line-height: 1.6;
+  white-space: normal;
+  border-radius: 16PX;
+}
+.guard .icon-btn { font-size: 11PX; font-weight: 600; }
+.guard .pulse-button { text-align: center; left: 0; }
+.guard .pulse-button.charging { background: var(--glass); color: var(--white); box-shadow: var(--glass-shine); }
+.meter { height: 3PX; margin-top: 3PX; border-radius: 8PX; background: currentColor; }
+.charging .meter { background: linear-gradient(90deg,var(--cyan),var(--violet-soft)); }
+.drag-tip {
+  position: absolute;
+  width: 100%;
+  text-align: center;
+  font-size: 12PX;
+  text-shadow: 0 1PX 4PX #09132b;
+}
+.option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 44PX;
+  gap: 10PX;
+  border-bottom: 1PX solid var(--glass-border);
+}
+.option text { font-size: 12PX; color: var(--cyan-bright); }
+/* 小屏保留射击中心线和两侧独立触控区。 */
+@media (max-width: 365PX) {
+  .guard .hud-top { gap: 4PX; }
+  .guard .health-panel { min-width: 78PX; }
+  .guard .timer-value { font-size: 18PX; }
+  .guard .score-panel { gap: 6PX; }
+  .guard .icon-btn { width: 32PX; }
+  .guard .weapon-dock, .guard .pulse-button { width: 26vw; }
+  .guard .radar-box { width: 26vw; height: 26vw; }
+  .guard .fire-btn { width: 27vw; height: 27vw; }
+}
+@media (max-height: 700PX) {
+
+  .guard .modal-card { padding: 16PX; }
+}

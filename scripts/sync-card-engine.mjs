@@ -4,7 +4,7 @@ import ts from 'typescript'
 
 const source = path => readFileSync(new URL('../src/' + path + '.ts', import.meta.url), 'utf8')
 const target = new URL('../platforms/douyin-card/src/engine/shared.ts', import.meta.url)
-const modules = ['Waves', 'Progression', 'BugArmor', 'JellyVisuals', 'Enemy', 'Lord',
+const modules = ['Waves', 'BugArmor', 'JellyVisuals', 'Enemy', 'Lord',
   'EnemyManager', 'Rift', 'ParticleSystem', 'WeaponSystem', 'RadarSystem']
 const types = new Set()
 
@@ -16,7 +16,7 @@ function scoped(name) {
   function visit(node) {
     if (ts.isImportDeclaration(node)) {
       const dep = node.moduleSpecifier.text
-      if (!['three', '../types/game', '../state/GameState', ...modules.map(m => './' + m)].includes(dep))
+      if (!['three', './Progression', '../types/game', '../state/GameState', ...modules.map(m => './' + m)].includes(dep))
         throw Error('请先核对新增平台依赖 ' + dep)
       edits.push([node.getStart(), node.end, ''])
     }
@@ -34,7 +34,7 @@ function scoped(name) {
 
 // 只抽取无尽模式需要的纯配置，不引入包含浏览器存储的 GameState。
 const state = ts.createSourceFile('GameState.ts', source('state/GameState'), ts.ScriptTarget.Latest, true)
-const rules = state.statements.filter(s => /^export (const (MAX_HEALTH|MAGAZINE_SIZE) |function endlessWave\()/.test(s.getText()))
+const rules = state.statements.filter(s => /^export (const (MAX_HEALTH|MAGAZINE_SIZE|bestiary) |function endlessWave\()/.test(s.getText()))
 const body = modules.map(scoped).join('\n\n')
 const aliases = [...types].sort().map(name => {
   if (name === 'Mesh') return "  type Mesh<G = InstanceType<ScopedThreejs['BufferGeometry']>, M = Material | Material[]> = InstanceType<ScopedThreejs['Mesh']> & { geometry: G; material: M }"
@@ -47,6 +47,8 @@ declare namespace CardTypes {
 ${aliases.join('\n')}
 }
 ${source('types/game')}
+// 局内强化、连杀及评级与 H5 共用同一份纯规则。
+${source('engine/Progression')}
 ${rules.map(s => s.getText()).join('\n')}
 
 // 共享几何体、材质、向量只属于当前画布，页面销毁后不跨实例复用。
@@ -55,3 +57,12 @@ ${body}
   return { EnemyManager, WeaponSystem, ParticleSystem, RadarSystem, emptyLevels, disposeBugArmor }
 }
 `)
+
+// 保留 H5 的设计像素，避免 Taro 再次缩放。排除桌面调试面板和浏览器挂载层。
+const css = readFileSync(new URL('../src/styles/game.css', import.meta.url), 'utf8')
+const sections = css.split(/(?=\/\* ==================== )/)
+const mobile = sections.slice(1).filter(part => !/^\/\* =+ (Debug Panel|3-Layer)/.test(part))
+const theme = css.slice(0, css.indexOf('}') + 1).replace(':root', '.guard')
+const styles = [theme, ...mobile].join('\n').replace(/(\d)px/g, '$1PX')
+writeFileSync(new URL('../platforms/douyin-card/src/pages/index/guard.css', import.meta.url),
+  '/* 由 sync-card-engine.mjs 同步 H5 主题与战斗界面。 */\n' + styles)

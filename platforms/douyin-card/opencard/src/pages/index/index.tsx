@@ -1,11 +1,18 @@
-import { useRef, useState } from 'react'
-import { Canvas, Text, View } from '@tarojs/components'
-import { navigateToMiniProgram } from '@open-dy/vibecoding-sdk-opencard/interest-card/runtime/opencard'
-import type { MiniappRuntimeApi } from '@open-dy/threejs'
-import { mountWisp, type CanvasInfo } from '../../engine/wisp'
+import { useRef, useState } from "react";
+import { Canvas, Text, View } from "@tarojs/components";
+import { navigateToMiniProgram } from "@open-dy/vibecoding-sdk-opencard/interest-card/runtime/opencard";
+import type { MiniappRuntimeApi } from "@open-dy/threejs";
+import { mountWisp, type CanvasInfo } from "../../engine/wisp";
 import { useCallback, useEffect } from "react";
 
-import { useLoad, useCardTaro, useReady, useDidShow, useDidHide, useUnload } from "@tarojs/taro";
+import {
+  useLoad,
+  useCardTaro,
+  useReady,
+  useDidShow,
+  useDidHide,
+  useUnload,
+} from "@tarojs/taro";
 import {
   extractOpenCardLoadData,
   resolveCardData,
@@ -15,10 +22,9 @@ import {
 import "./index.css";
 
 // 采用官方卡面 Canvas 预加载与可见性流程。
-function useOpenCardCanvas<Info extends { node: unknown; width: number; height: number }>(
-  selector: string,
-  mount: (taro: openCardTaro, info: Info) => () => void,
-) {
+function useOpenCardCanvas<
+  Info extends { node: unknown; width: number; height: number },
+>(selector: string, mount: (taro: openCardTaro, info: Info) => () => void) {
   const api = useRef<openCardTaro | undefined>(undefined);
   const ready = useRef(false);
   const active = useRef(false);
@@ -33,7 +39,9 @@ function useOpenCardCanvas<Info extends { node: unknown; width: number; height: 
     if (!taro || !ready.current || !active.current || cleanup.current) return;
     setFailed(false);
     let timer: ReturnType<typeof setTimeout> | undefined;
-    let observer: ReturnType<openCardTaro['createIntersectionObserver']> | undefined;
+    let observer:
+      | ReturnType<openCardTaro["createIntersectionObserver"]>
+      | undefined;
     let waiting = false;
     let observerAttempted = false;
 
@@ -65,17 +73,23 @@ function useOpenCardCanvas<Info extends { node: unknown; width: number; height: 
         if (info.width === 0 || info.height === 0) {
           clearTimeout(id);
           waiting = true;
-          const next = setTimeout(() => { if (timer === next) query(); }, 1000);
+          const next = setTimeout(() => {
+            if (timer === next) query();
+          }, 1000);
           timer = next;
           if (observerAttempted) return;
           observerAttempted = true;
           try {
-            observer = taro.createIntersectionObserver?.({ thresholds: [0, 0.01] });
+            observer = taro.createIntersectionObserver?.({
+              thresholds: [0, 0.01],
+            });
             observer?.relativeToViewport();
             observer?.observe(selector, ({ intersectionRatio = 0 }) => {
               if (waiting && intersectionRatio > 0) query();
             });
-          } catch { /* 旧宿主继续用定时复查 */ }
+          } catch {
+            /* 旧宿主继续用定时复查 */
+          }
           return;
         }
         if (!(info.width > 0 && info.height > 0)) return;
@@ -83,7 +97,7 @@ function useOpenCardCanvas<Info extends { node: unknown; width: number; height: 
         try {
           cleanup.current = mountRef.current(taro, info);
         } catch (error) {
-          console.warn('[canvas] init failed', error);
+          console.warn("[canvas] init failed", error);
           setFailed(true);
         }
       });
@@ -105,10 +119,19 @@ function useOpenCardCanvas<Info extends { node: unknown; width: number; height: 
   useCardTaro((taro) => {
     api.current = taro;
     start();
-    return () => { api.current = undefined; release(); };
+    return () => {
+      api.current = undefined;
+      release();
+    };
   });
-  useReady(() => { ready.current = true; start(); });
-  useDidShow(() => { active.current = true; start(); });
+  useReady(() => {
+    ready.current = true;
+    start();
+  });
+  useDidShow(() => {
+    active.current = true;
+    start();
+  });
   useDidHide(hide);
   useUnload(hide);
   return { failed, retry: start };
@@ -122,7 +145,6 @@ export default function IndexPage() {
   const loadDataRef = useRef<OpenCardLoadData>();
   const [cardData, setCardData] = useState<CardData | null>(null);
   const [isLoading, setIsLoading] = useState(true);
-
 
   useEffect(() => {
     return () => {
@@ -159,43 +181,58 @@ export default function IndexPage() {
     tryBootstrapCardData();
   });
 
-  const enterGame = useRef<() => void>()
-  const [launchFailed, setLaunchFailed] = useState(false)
+  const enterGame = useRef<() => void>();
+  const [launchFailed, setLaunchFailed] = useState(false);
   useCardTaro((taro) => {
     taroRef.current = taro;
     // 只在玩家点击后进入本卡落地页，预览与线上环境由宿主 SDK 选择。
     enterGame.current = () => {
-      setLaunchFailed(false)
-      void navigateToMiniProgram(taro, { path: 'pages/index/index' }).catch(() => {
-        if (mountedRef.current) setLaunchFailed(true)
-      })
-    }
+      setLaunchFailed(false);
+      void navigateToMiniProgram(taro, { path: "pages/index/index" }).catch(
+        () => {
+          if (mountedRef.current) setLaunchFailed(true);
+        },
+      );
+    };
     tryBootstrapCardData();
   });
 
-  const model = useRef<ReturnType<typeof mountWisp>>()
-  const [count, setCount] = useState(0)
-  // 仅在实体就绪后接收点击，计数不随动画帧刷新。
+  const model = useRef<ReturnType<typeof mountWisp>>();
+  // 只触发精灵换色和回弹，卡面不再记录互动次数。
   function tap() {
-    if (!model.current) return
-    model.current.tap()
-    setCount(value => value + 1)
+    if (!model.current) return;
+    model.current.tap();
   }
-  const { failed, retry } = useOpenCardCanvas<CanvasInfo>('#wisp', (api, info) => {
-    const instance = mountWisp(api as unknown as MiniappRuntimeApi, info)
-    model.current = instance
-    return () => { instance.dispose(); model.current = undefined }
-  })
+  const { failed, retry } = useOpenCardCanvas<CanvasInfo>(
+    "#wisp",
+    (api, info) => {
+      const instance = mountWisp(api as unknown as MiniappRuntimeApi, info);
+      model.current = instance;
+      return () => {
+        instance.dispose();
+        model.current = undefined;
+      };
+    },
+  );
   return (
     <View className="widget-root">
-      <View className="widget-body" __lynx_timing_flag="__lynx_timing_actual_fmp">
-        <Text className="label">{isLoading && !cardData ? '正在唤醒精灵' : cardData?.views.initial.title} · {count} 次互动</Text>
+      <View
+        className="widget-body"
+        __lynx_timing_flag="__lynx_timing_actual_fmp"
+      >
+        <Text className="label">
+          {isLoading && !cardData
+            ? "正在唤醒精灵"
+            : cardData?.views.initial.title}
+        </Text>
         <Canvas className="stage" type="webgl" id="wisp" onClick={tap} />
-        <Text className="hint" onClick={failed ? retry : tap}>{failed ? '精灵加载失败，点击重试' : '点精灵换颜色'}</Text>
+        {failed && <Text className="hint" onClick={retry}>精灵加载失败，点击重试</Text>}
         <View className="action" onClick={() => enterGame.current?.()}>
-          <Text className="caption">{launchFailed ? '打开失败 · 点击重试' : '开始游戏 · 无尽模式'}</Text>
+          <Text className="caption">
+            {launchFailed ? "打开失败 · 点击重试" : "开始游戏"}
+          </Text>
         </View>
       </View>
     </View>
-  )
+  );
 }

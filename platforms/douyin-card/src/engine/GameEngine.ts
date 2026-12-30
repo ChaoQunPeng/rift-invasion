@@ -1,128 +1,220 @@
 import type { ScopedThreejs, ThreeScene, ThreePerspectiveCamera } from '@open-dy/threejs'
-import { createCombat, endlessWave, MAX_HEALTH, MAGAZINE_SIZE, type RadarBlip, type EdgeIndicator } from './shared'
+import { createCombat, endlessWave, MAX_HEALTH, MAGAZINE_SIZE, COMBO_SECONDS, comboMultiplier,
+  emptyLevels, PULSE_COST, rateMatch, type bestiary,
+  type RadarBlip, type EdgeIndicator } from './shared'
 
-// 页面只接收战局快照，不持有模型、相机或射线对象。
+// 核心只发送战斗事件，宿主负责合成和播放。
+export type SoundCue = 'shot' | 'hit' | 'crit' | 'kill' | 'reload' | 'ready' | 'hurt' | 'pulse'
+type Species = keyof typeof bestiary
+type Phase = 'home' | 'playing' | 'paused' | 'archive' | 'result'
+type Damage = { id: number; expires: number; x: number; y: number; text: string; kind: string }
+export type Profile = { aimAssist: boolean; autoFire: boolean; record: number; longest: number; discovered: Species[] }
+export const blankProfile: Profile = { aimAssist: false, autoFire: false, record: 0, longest: 0, discovered: [] }
+
+// 只将可序列化的战局快照交给 Taro，避免跨层暴露 Three 对象。
 export const initialHud = {
-  health: MAX_HEALTH, ammo: MAGAZINE_SIZE, reload: false, seconds: 0, wave: 1,
-  kills: 0, score: 0, hurt: false, hit: false, mode: '手动',
-  blips: [] as RadarBlip[], indicators: [] as (EdgeIndicator & { left: number; top: number })[],
+  phase: 'home' as Phase, profile: blankProfile, levels: emptyLevels,
+  aimAssist: false, autoFire: false, health: MAX_HEALTH, ammo: MAGAZINE_SIZE,
+  reload: false, progress: 0, seconds: 0, wave: 1, kills: 0, score: 0, hurt: false,
+  combo: 0, comboRatio: 0, multiplier: 1, bestCombo: 0, charge: 0, shots: 0, hits: 0, crits: 0,
+  accuracy: 0, rating: rateMatch(false, 0, 0), marker: '', sequence: 0, pulse: 0,
+  damage: [] as Damage[], blips: [] as RadarBlip[],
+  indicators: [] as (EdgeIndicator & { left: number; top: number })[],
 }
 export type Hud = typeof initialHud
 
-// 由平台的唯一画布循环驱动；核心只接收场景、姿态和秒数。
+// 引擎独占战斗状态。读写档案由平台适配器注入，换局不销毁共享资源。
 export function createEndless(three: ScopedThreejs, scene: ThreeScene, camera: ThreePerspectiveCamera,
-  publish: (state: Hud) => void) {
+  publish: (state: Hud) => void, profile: Profile, save: (value: Profile) => void, sound: (cue: SoundCue) => void) {
   const core = createCombat(three)
   const enemies = new core.EnemyManager(scene)
   const weapon = new core.WeaponSystem(camera)
   const particles = new core.ParticleSystem(scene)
   particles.setQuality('medium')
   const radar = new core.RadarSystem()
-  const modes = ['手动', '辅助', '自动']
-  const settings = { aimAssist: false, autoFire: false, levels: core.emptyLevels }
-  let mode = 0
-  let health = MAX_HEALTH
-  let elapsed = 0
-  let kills = 0
-  let score = 0
-  let hurt = 0
-  let hit = 0
-  let hudTime = 0
+  // 枪口光只创建一次，每次开火复用并按秒衰减。
+  const flash = new three.PointLight(0x67e8f9, 0, 12, 1.5)
+  scene.add(flash)
+  let state: Hud = { ...initialHud, profile, aimAssist: profile.aimAssist, autoFire: profile.autoFire }
+  let previousPhase: Phase = 'home'
+  let elapsed = 0, hurt = 0, hit = 0, comboTime = 0, hudTime = 0, damageId = 0
   let pendingShot = false
   let pressed = false
 
-  // 雷达与命中读取同一相机；方向在引擎内换算为屏幕位置。
+  // 雷达按 10Hz 刷新，转场、命中和生命变化即时同步。
   function sync() {
     hudTime = 0
     const { blips, indicators } = radar.compute(camera, enemies.getEnemies())
-    const arrows = indicators.map(item => ({
-      ...item, left: 50 + 43 * Math.sin(item.angle), top: 50 - 26 * Math.cos(item.angle),
-    }))
-    publish({ blips, indicators: arrows, health, kills, score, wave: endlessWave(elapsed),
-      seconds: Math.floor(elapsed), ammo: weapon.getAmmo(), reload: weapon.getIsReloading(),
-      hurt: hurt > 0, hit: hit > 0, mode: modes[mode] })
+    state.damage = state.damage.filter(item => item.expires > elapsed)
+    publish({ ...state, blips, indicators: indicators.map(item => ({
+      ...item, left: 50 + 43 * Math.sin(item.angle), top: 50 - 39 * Math.cos(item.angle),
+    })), wave: endlessWave(elapsed), seconds: elapsed, ammo: weapon.getAmmo(),
+      reload: weapon.getIsReloading(), progress: weapon.getReloadProgress(),
+      hurt: hurt > 0, marker: hit > 0 ? state.marker : '',
+      multiplier: comboMultiplier(state.combo), comboRatio: comboTime / COMBO_SECONDS })
   }
 
-  // 切后台、死亡及重开时取消未消费的短按和持续开火。
+  // 任何弹层都要清掉尚未消费的轻触，防止恢复时误射。
   function release() {
-    pressed = false
-    pendingShot = false
+    pressed = pendingShot = false
     weapon.setTriggerHeld(false)
   }
-
-  // 保留玩家的开火偏好，复用场景和粒子池。
-  function restart() {
+  // 阶段切换时丢弃上一个画面的瞬时反馈。
+  function enter(phase: Phase) {
     release()
-    enemies.reset()
-    particles.clear()
-    weapon.reset(0x1e1b4b)
-    health = MAX_HEALTH
-    elapsed = kills = score = hit = hurt = 0
+    state.phase = phase
+    state.damage = []
+    hit = hurt = 0
     sync()
   }
-  restart()
 
-  // 沿用 H5 每 20 秒一波的曲线。致命攻击立即结算，避免死亡帧继续射击。
+  // 换局保留射击偏好和档案，新解锁枪身在下一局生效。
+  function restart() {
+    const { profile, aimAssist, autoFire } = state
+    state = { ...initialHud, profile, aimAssist, autoFire }
+    enemies.reset()
+    particles.clear()
+    weapon.reset(profile.discovered.includes('lord') ? 0xc084fc : profile.discovered.length ? 0xfbbf24 : 0x1e1b4b)
+    flash.intensity = 0
+    elapsed = comboTime = 0
+    enter('playing')
+  }
+
+  // 脉冲与子弹共用击杀、暴击、图鉴和回血规则，脉冲自身不充能。
+  function resolve(impacts: ReturnType<typeof weapon.pulse>, pulse: boolean) {
+    if (!impacts.length) return
+    const before = state.kills
+    const crits = state.crits
+    for (const impact of impacts) {
+      const { enemy, point, isCrit, shieldHit, damage } = impact
+      const color = shieldHit ? 0xf9a8d4 : isCrit ? 0xfacc15 : 0x22d3ee
+      if (!pulse) particles.spawnBeam(impact.origin, point, true, color)
+      particles.spawnHitSparks(point, color)
+      if (isCrit) state.crits++
+      if (impact.visible) state.damage = [...state.damage, {
+        id: ++damageId, expires: elapsed + 0.7, x: impact.screenX, y: impact.screenY,
+        kind: shieldHit ? 'shield' : isCrit ? 'crit' : '',
+        text: shieldHit === 'break' ? '破盾' : (shieldHit ? '盾 ' : '') + damage + (isCrit ? '!' : ''),
+      }]
+      if (!impact.isKill) continue
+      state.kills++
+      state.combo++
+      comboTime = COMBO_SECONDS
+      state.bestCombo = Math.max(state.bestCombo, state.combo)
+      state.score += Math.round(enemy.config.scoreValue * comboMultiplier(state.combo))
+      if (!pulse) state.charge = Math.min(PULSE_COST, state.charge + 1)
+      const species = enemy.role === 'normal' ? enemy.type : enemy.role
+      if (!state.profile.discovered.includes(species)) {
+        state.profile = { ...state.profile, discovered: [...state.profile.discovered, species] }
+        save(state.profile)
+      }
+      particles.spawnDeathExplosion(enemy.root.position, enemy.type === 'eye' ? 0x22d3ee : enemy.type === 'bug' ? 0xfb923c : 0xf472b6)
+    }
+    // 多目标脉冲统一播一次反馈，击杀优先于暴击和普通命中。
+    const marker = state.kills > before ? 'kill' : state.crits > crits ? 'crit' : 'hit'
+    state.marker = marker
+    sound(marker)
+    state.sequence++
+    hit = 0.16
+  }
+
+  // 先结算受伤，再处理武器。死亡帧不再触发自动开火。
   function update(dt: number) {
-    if (!health) return
+    if (state.phase !== 'playing') return
+    flash.intensity = Math.max(0, flash.intensity - dt * 32)
     elapsed += dt
     hudTime += dt
     hurt = Math.max(0, hurt - dt)
     hit = Math.max(0, hit - dt)
+    comboTime = Math.max(0, comboTime - dt)
+    if (!comboTime) state.combo = 0
+    // 抖音版只按时间递增波次，跨波时不暂停，也不发放强化。
     const events = enemies.update(dt, Math.min(1, (endlessWave(elapsed) - 1) / 8), null)
     for (const spawn of events.spawns) particles.spawnRift(spawn.position, spawn.giant)
+    if (events.attacks.length) sound('hurt')
     for (const attack of events.attacks) {
-      health = Math.max(0, health - attack.damage)
+      state.health = Math.max(0, state.health - attack.damage)
       hurt = 0.32
     }
-    if (!health) {
-      release()
-      return sync()
+    if (!state.health) {
+      state.accuracy = state.shots ? Math.round(state.hits * 100 / state.shots) : 0
+      state.rating = rateMatch(false, state.accuracy, state.bestCombo)
+      state.profile = { ...state.profile, record: Math.max(state.profile.record, state.score),
+        longest: Math.max(state.profile.longest, elapsed) }
+      save(state.profile)
+      return enter('result')
     }
-    // 先刷新敌人碰撞体矩阵，再用本帧准星射线检测。
     scene.updateMatrixWorld()
     const held = pendingShot
     pendingShot = false
     if (held) weapon.setTriggerHeld(true)
-    const { shot } = weapon.update(dt, enemies, settings)
+    const { shot, reloadStarted, reloadCompleted } = weapon.update(dt, enemies, state)
     if (held && !pressed) weapon.setTriggerHeld(false)
+    // 只在武器实际出弹时发声，自动射击和点射共享同一路径。
+    if (reloadStarted) sound('reload')
+    if (reloadCompleted) sound('ready')
     if (shot) {
+      sound('shot')
+      flash.position.copy(shot.muzzlePos)
+      flash.intensity = 4.5
+      state.shots++
+      if (shot.impacts.length) state.hits++
       if (shot.missPoint) particles.spawnBeam(shot.muzzlePos, shot.missPoint, false)
-      for (const impact of shot.impacts) {
-        hit = 0.16
-        particles.spawnBeam(impact.origin, impact.point, true)
-        particles.spawnHitSparks(impact.point)
-        if (impact.isKill) {
-          kills++
-          score += impact.enemy.config.scoreValue
-          particles.spawnDeathExplosion(impact.enemy.root.position)
-        }
-      }
+      resolve(shot.impacts, false)
     }
     particles.updateRifts(dt)
     particles.update(dt)
-    if (hudTime >= 0.1) sync()
+    if (hudTime >= 0.1 || shot || reloadCompleted || events.attacks.length) sync()
   }
 
   return {
     update, release, restart,
-    // 两帧之间已松开的轻触也能发射一次，取消触摸时由 release 清空。
-    trigger(value: boolean) {
-      pressed = value
-      if (value && health) pendingShot = true
-      weapon.setTriggerHeld(value && health > 0)
+    // 后台恢复保持暂停，不改变结算状态。
+    suspend() {
+      // 在战局图鉴中切后台，关闭图鉴后仍应先回暂停页。
+      if (state.phase === 'archive' && previousPhase === 'playing') previousPhase = 'paused'
+      if (state.phase === 'playing') enter('paused')
     },
-    reload() { if (health) weapon.startReload() },
-    // 手动优先，自动模式由原武器系统判定有效目标。
-    cycleMode() {
-      mode = (mode + 1) % modes.length
-      settings.aimAssist = mode === 1
-      settings.autoFire = mode === 2
+    play() { if (state.phase === 'paused') enter('playing') },
+    home() { enter('home') },
+    archive() {
+      if (state.phase === 'archive') return enter(previousPhase)
+      previousPhase = state.phase
+      enter('archive')
+    },
+    // 辅助瞄准与自动开火独立，遵循 H5 武器系统的优先级。
+    toggle(key: 'autoFire' | 'aimAssist') {
+      state[key] = !state[key]
+      state.profile = { ...state.profile, [key]: state[key] }
+      save(state.profile)
       sync()
     },
-    // 先释放实例，再释放场景共享资源。
+    // 蓄满后一次释放，命中多只敌人仍只消费一次能量。
+    pulse() {
+      if (state.phase !== 'playing' || state.charge < PULSE_COST) return
+      state.charge = 0
+      sound('pulse')
+      state.pulse++
+      resolve(weapon.pulse(enemies.getEnemies()), true)
+      sync()
+    },
+    // 两帧之间的短按也能发射一次。
+    trigger(value: boolean) {
+      if (state.phase !== 'playing') return
+      pressed = value
+      if (value) pendingShot = true
+      weapon.setTriggerHeld(value)
+    },
+    // 手动换弹立即显示进度，避免等待下一次雷达同步。
+    reload() {
+      if (state.phase !== 'playing' || !weapon.startReload()) return
+      sound('reload')
+      sync()
+    },
+    // 销毁实例后再清除当前画布的共享材质。
     dispose() {
       release()
+      scene.remove(flash)
       particles.dispose()
       weapon.dispose()
       enemies.dispose()

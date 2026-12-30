@@ -2,10 +2,11 @@ import { createScopedThreejs, type MiniappCanvas, type MiniappRuntimeApi } from 
 
 export interface CanvasInfo { node: MiniappCanvas; width: number; height: number; left: number; top: number }
 
-import { createEndless, type Hud } from './GameEngine'
+import { createEndless, type Hud, type Profile, type SoundCue } from './GameEngine'
 
 // 兴趣卡专用 Canvas V2 挂载点，原生相机始终位于透明场景下方。
-export function mountWisp(api: MiniappRuntimeApi, info: CanvasInfo, publish: (state: Hud) => void) {
+export function mountWisp(api: MiniappRuntimeApi, info: CanvasInfo, publish: (state: Hud) => void, profile: Profile, save: (value: Profile) => void,
+  sound: (cue: SoundCue) => void) {
   const { node, width, height, left, top } = info
   const THREE = createScopedThreejs(node, { api, displaySize: { width, height, left, top } })
   const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true })
@@ -17,25 +18,16 @@ export function mountWisp(api: MiniappRuntimeApi, info: CanvasInfo, publish: (st
   const camera = new THREE.PerspectiveCamera(65, width / height, 0.05, 120)
   const key = new THREE.DirectionalLight(0xffffff, 1.55)
   key.position.set(6, 12, 8)
-  scene.add(camera, key, new THREE.HemisphereLight(0xbdf6ff, 0x4c1d95, 1.15))
-  const game = createEndless(THREE, scene, camera, publish)
-  const sphere = new THREE.SphereGeometry(1, 8, 6)
-  const reticle = new THREE.Mesh(
-    new THREE.RingGeometry(0.009, 0.012, 32),
-    new THREE.MeshBasicMaterial({ color: 0xffffff, depthTest: false, transparent: true })
-  )
-  reticle.position.z = -1
-  reticle.renderOrder = 100
-  camera.add(reticle)
-  const dot = new THREE.Mesh(sphere, new THREE.MeshBasicMaterial({ color: 0xffffff, depthTest: false, transparent: true }))
-  dot.scale.setScalar(0.002)
-  dot.position.z = -1
-  dot.renderOrder = 101
-  camera.add(dot)
+  // 与原版相同的紫色轮廓光让枪身与暗色相机背景分离。
+  const rim = new THREE.DirectionalLight(0xe879f9, 1.05)
+  rim.position.set(-8, -4, -10)
+  scene.add(camera, rim, key, new THREE.HemisphereLight(0xbdf6ff, 0x4c1d95, 1.15))
+  const game = createEndless(THREE, scene, camera, publish, profile, save, sound)
+  // 准星由 HUD 统一绘制，避免与 WebGL 白色圆环重叠。
   let previous = 0
   let yaw = 0
   let pitch = 0
-  let paused = false
+  let paused = true
   // 同一分辨率复用纹理，最新相机帧在下一次渲染时上传 GPU。
   function newTexture(data: Uint8Array, w: number, h: number) {
     const tex = new THREE.DataTexture(data, w, h, THREE.RGBAFormat)
@@ -68,7 +60,6 @@ export function mountWisp(api: MiniappRuntimeApi, info: CanvasInfo, publish: (st
     game.update(dt)
     renderer.render(scene, camera)
   }
-  renderer.setAnimationLoop(frame)
   return {
     ...game,
     // 隐藏保留本局，卸载才销毁整个画布。
@@ -105,10 +96,6 @@ export function mountWisp(api: MiniappRuntimeApi, info: CanvasInfo, publish: (st
     dispose() {
       renderer.setAnimationLoop(null)
       clearCamera()
-      reticle.geometry.dispose()
-      reticle.material.dispose()
-      dot.material.dispose()
-      sphere.dispose()
       game.dispose()
       renderer.dispose()
       THREE.dispose()

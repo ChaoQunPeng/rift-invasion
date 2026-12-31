@@ -18,9 +18,7 @@ export const PauseModal: React.FC<PauseModalProps> = ({
   onReturnHome,
 }) => {
   const aimAssist = useGameStore((s) => s.aimAssist);
-  const autoFire = useGameStore((s) => s.autoFire);
   const setAimAssist = useGameStore((s) => s.setAimAssist);
-  const setAutoFire = useGameStore((s) => s.setAutoFire);
   const showDebugPanel = useGameStore((s) => s.showDebugPanel);
   const setShowDebugPanel = useGameStore((s) => s.setShowDebugPanel);
 
@@ -30,15 +28,11 @@ export const PauseModal: React.FC<PauseModalProps> = ({
         <div className="modal-tag">TACTICAL PAUSE</div>
         <h2 className="modal-title">战斗已暂停</h2>
         <Loadout />
-        {/* 两个选项独立生效，自动射击不触发擦边修正。 */}
+        {/* 辅助瞄准只修正手动射击的擦边弹。 */}
         <div className="shooting-options">
           <label>
             <span>辅助瞄准<small>手动射击时修正擦边弹</small></span>
             <input type="checkbox" checked={aimAssist} onChange={(e) => setAimAssist(e.target.checked)} />
-          </label>
-          <label>
-            <span>自动射击<small>准星对准敌人时自动开火</small></span>
-            <input type="checkbox" checked={autoFire} onChange={(e) => setAutoFire(e.target.checked)} />
           </label>
         </div>
         <div className="modal-actions">

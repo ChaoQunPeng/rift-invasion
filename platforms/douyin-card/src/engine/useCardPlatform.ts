@@ -9,7 +9,9 @@ import Taro, { useRouter, useReady, useDidHide, useDidShow, useUnload } from '@t
 // 首次进入尚无本机存档，与 H5 分端保存。
 const profileKey = 'jelly-guard-profile-v1'
 function readProfile(): Profile {
-  return Taro.getStorageSync(profileKey) || blankProfile
+  // 仅允许手动开火，忽略旧存档中的自动射击设置。
+  const profile = Taro.getStorageSync(profileKey) || blankProfile
+  return { ...profile, autoFire: false }
 }
 // 存储配额不足时允许继续当前对局。
 function saveProfile(profile: Profile) {
@@ -36,7 +38,6 @@ export function useCardPlatform() {
   const previewAttempted = useRef(autoStart)
   const [pixels, setPixels] = useState(false)
   const wantCamera = useRef(true)
-  const [wantMotion, setWantMotion] = useState(true)
   const [motionOn, setMotion] = useState(false)
   const [video, setVideo] = useState(autoStart ? '原生叠加' : '实景关闭')
   const [motion, setStatus] = useState('拖动瞄准')
@@ -120,11 +121,6 @@ export function useCardPlatform() {
     } catch (error) {
       closeMotion(String(error))
     }
-  }
-  // 关闭体感时仍保留触摸控制。
-  function toggleMotion() {
-    // 暂停页只改变偏好，恢复战斗后再订阅传感器。
-    setWantMotion(value => !value)
   }
   const ready = useRef(false)
   const generation = useRef(0)
@@ -213,7 +209,8 @@ export function useCardPlatform() {
       if (!previewAttempted.current && wantCamera.current && !cameraOn) enableVideo()
       previewAttempted.current = false
       model.current?.resume()
-      if (wantMotion && !gyro.current) enableMotion()
+      // 进入或恢复战斗时自动启用体感，设备不支持时仍可滑动瞄准。
+      enableMotion()
     } else {
       // 阵亡时冻结取景和方向输入，保留渲染循环与能量衰减音效。
       if (hud.phase === 'dying') {
@@ -254,19 +251,19 @@ export function useCardPlatform() {
   // 页面只拿展示数据与命令，不能直接控制渲染器和设备订阅。
   return {
     hud, cameraOn, pixels, motionOn, video, motion, failed, start, beginAim, drag,
-    closeVideo, toggleVideo, switchMode, toggleMotion,
+    closeVideo, toggleVideo, switchMode,
     // 回正提示由宿主展示，不需要在 React 内维护计时器。
     reset: () => {
       model.current?.reset()
       void Taro.showToast({ title: '视角已回正', icon: 'none', duration: 1400 })
     },
-    mounted, wantMotion, soundOn, toggleSound,
+    mounted, soundOn, toggleSound,
     pause: () => model.current?.suspend(),
     play: () => model.current?.play(),
     home: () => model.current?.home(),
     archive: () => model.current?.archive(),
     pulse: () => model.current?.pulse(),
-    toggle: (key: 'autoFire' | 'aimAssist') => model.current?.toggle(key),
+    toggle: (key: 'aimAssist') => model.current?.toggle(key),
     trigger: (held: boolean) => model.current?.trigger(held),
     release: () => model.current?.release(),
     reload: () => model.current?.reload(),

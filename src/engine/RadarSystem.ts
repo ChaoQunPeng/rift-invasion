@@ -63,7 +63,7 @@ export class RadarSystem {
 
       blips.push({
         id: enemy.id,
-        type: enemy.type,
+        type: enemy.role === 'normal' ? enemy.skin : enemy.role,
         x: rx,
         y: ry,
         distance: dist,

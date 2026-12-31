@@ -1055,18 +1055,47 @@ body,
   box-shadow: 0 0 8px var(--cyan-bright);
 }
 
-.radar-blip.type-bug {
-  background: var(--orange);
+/* 蓝色幽灵沿用默认青蓝色，火焰和嫩芽幽灵按外观区分。 */
+.radar-blip.type-flame {
+  background: #ff5955;
+  box-shadow: 0 0 8px #ff922d;
+}
+
+.radar-blip.type-sprout {
+  background: #9eef54;
+  box-shadow: 0 0 8px #80e83a;
+}
+
+.radar-blip.type-spark {
+  background: #ffdc48;
   box-shadow: 0 0 8px var(--amber);
 }
 
-.radar-blip.type-crystal {
+.radar-blip.type-prism {
   width: 9px;
   height: 9px;
   border-radius: 3px;
   background: var(--pink);
   transform: translate(-50%, -50%) rotate(45deg);
   box-shadow: 0 0 8px var(--pink-soft);
+}
+
+/* 特殊身份使用独立颜色，放大领主标记，保留危险状态的白色描边。 */
+.radar-blip.type-elite {
+  background: #ad78ff;
+  box-shadow: 0 0 8px #995aff;
+}
+
+.radar-blip.type-core {
+  background: #50ff89;
+  box-shadow: 0 0 8px #25ea78;
+}
+
+.radar-blip.type-lord {
+  width: 12px;
+  height: 12px;
+  background: #ff3945;
+  box-shadow: 0 0 10px #ff2535;
 }
 
 .radar-blip.urgent {
@@ -1878,20 +1907,20 @@ body,
 }
 /* 五次左右回弹逐步收力，放大取景层留出位移空间，不改变相机朝向。 */
 .pulse-impact {
-  animation: pulse-impact 500ms ease-in-out;
+  animation: pulse-impact 650ms ease-in-out;
 }
 @keyframes pulse-impact {
   0%, 100% { transform: translate3d(0, 0, 0) scale(1); }
-  6%  { transform: translate3d(-2%, 1.2%, 0) scale(1.05); }
-  14% { transform: translate3d(1.9%, -1.1%, 0) scale(1.05); }
-  22% { transform: translate3d(-1.6%, -.8%, 0) scale(1.045); }
-  30% { transform: translate3d(1.4%, .9%, 0) scale(1.04); }
-  39% { transform: translate3d(-1.1%, .6%, 0) scale(1.035); }
-  48% { transform: translate3d(.9%, -.6%, 0) scale(1.03); }
-  57% { transform: translate3d(-.75%, -.4%, 0) scale(1.025); }
-  66% { transform: translate3d(.6%, .35%, 0) scale(1.02); }
-  76% { transform: translate3d(-.4%, .25%, 0) scale(1.015); }
-  87% { transform: translate3d(.25%, -.15%, 0) scale(1.01); }
+  6%  { transform: translate3d(-4%, 2.4%, 0) scale(1.1); }
+  14% { transform: translate3d(3.8%, -2.2%, 0) scale(1.1); }
+  22% { transform: translate3d(-3.2%, -1.6%, 0) scale(1.09); }
+  30% { transform: translate3d(2.8%, 1.8%, 0) scale(1.08); }
+  39% { transform: translate3d(-2.2%, 1.2%, 0) scale(1.07); }
+  48% { transform: translate3d(1.8%, -1.2%, 0) scale(1.06); }
+  57% { transform: translate3d(-1.5%, -0.8%, 0) scale(1.05); }
+  66% { transform: translate3d(1.2%, 0.7%, 0) scale(1.04); }
+  76% { transform: translate3d(-0.8%, 0.5%, 0) scale(1.03); }
+  87% { transform: translate3d(0.5%, -0.3%, 0) scale(1.02); }
 }
 /* 中心闪光与边缘余辉覆盖整个视口，不拦截连续射击。 */
 .pulse-wave {

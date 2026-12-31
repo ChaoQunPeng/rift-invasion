@@ -199,7 +199,7 @@ export default function IndexPage() {
   });
 
   const model = useRef<ReturnType<typeof mountWisp>>();
-  // 只触发精灵换色和回弹，卡面不再记录互动次数。
+  // 点击精灵轮换五种造型并回弹，不触发游戏跳转。
   function tap() {
     if (!model.current) return;
     model.current.tap();

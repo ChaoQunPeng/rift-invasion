@@ -18,7 +18,8 @@ export type QualityLevel = 'high' | 'medium' | 'low';
 
 export interface RadarBlip {
   id: string;
-  type: EnemyType;
+  /** 普通怪按外观配色，精英、核心和领主优先显示身份标记。 */
+  type: 'sky' | 'flame' | 'sprout' | 'spark' | 'prism' | 'elite' | 'core' | 'lord';
   /** Normalized X on radar (-1 left .. +1 right) */
   x: number;
   /** Normalized Y on radar (-1 front/top .. +1 back/bottom) */

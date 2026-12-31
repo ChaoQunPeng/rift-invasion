@@ -249,7 +249,10 @@ export class EnemyManager {
   /** 普通刷怪和领主召唤共用出场效果。 */
   private spawn(type: EnemyType, pos: THREE.Vector3, speedMult: number) {
     const elite = this.wave?.id === 'elite' && this.spawnedTotal % 3 === 0;
-    const enemy = new Enemy(type, pos, speedMult, false, elite ? 'elite' : 'normal');
+    // 首只固定蓝色，之后仅在普通怪名额内抽取外观，不改变怪物种类概率。
+    const eyeSkin = type === 'eye' && this.spawnedTotal > 0 && !elite
+      ? (['sky', 'flame', 'sprout'] as const)[Math.floor(Math.random() * 3)] : 'sky';
+    const enemy = new Enemy(type, pos, speedMult, false, elite ? 'elite' : 'normal', 0, eyeSkin);
 
     this.enemies.push(enemy);
     this.enemyMap.set(enemy.id, enemy);

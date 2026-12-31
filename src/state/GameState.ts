@@ -73,7 +73,8 @@ export function parseProfile(raw: string | null): typeof defaults {
       controlMode: parsed.controlMode === 'desktop' ? 'desktop' : 'ar',
       useCameraInDesktop: Boolean(parsed.useCameraInDesktop),
       aimAssist: Boolean(parsed.aimAssist),
-      autoFire: Boolean(parsed.autoFire),
+      // 仅允许手动开火，忽略旧存档中的自动射击设置。
+      autoFire: false,
       records,
       longest: typeof parsed.longest === 'number' && Number.isFinite(parsed.longest) && parsed.longest >= 0 ? parsed.longest : 0,
       discovered: Array.isArray(parsed.discovered)
@@ -153,7 +154,6 @@ interface GameStore extends Readonly<typeof initialCombat>, Readonly<typeof defa
   setUseCameraInDesktop: (useCamera: boolean) => void;
   setShowDebugPanel: (show: boolean) => void;
   setAimAssist: (enabled: boolean) => void;
-  setAutoFire: (enabled: boolean) => void;
   setDebugNoReload: (enabled: boolean) => void;
   setCameraStatus: (status: PermissionStatus, active: boolean, error?: string | null) => void;
   setOrientationStatus: (status: PermissionStatus, error?: string | null) => void;
@@ -239,7 +239,6 @@ export const useGameStore = create<GameStore>((set, get) => ({
   setUseCameraInDesktop: (useCameraInDesktop) => set({ useCameraInDesktop }),
   setShowDebugPanel: (showDebugPanel) => set({ showDebugPanel }),
   setAimAssist: (aimAssist) => set({ aimAssist }),
-  setAutoFire: (autoFire) => set({ autoFire }),
   setDebugNoReload: (debugNoReload) => set({ debugNoReload }),
 
   setCameraStatus: (cameraPermission, cameraActive, error = null) =>

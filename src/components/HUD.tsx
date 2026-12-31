@@ -57,7 +57,6 @@ export const HUD: React.FC<HUDProps> = ({
   const recalibratedAt = useGameStore((s) => s.recalibratedAt);
   const controlMode = useGameStore((s) => s.controlMode);
   const debugNoReload = useGameStore((s) => s.debugNoReload);
-  const autoFire = useGameStore((s) => s.autoFire);
   const aimAssist = useGameStore((s) => s.aimAssist);
   const cameraError = useGameStore((s) => s.cameraError);
   const orientationError = useGameStore((s) => s.orientationError);
@@ -111,7 +110,7 @@ export const HUD: React.FC<HUDProps> = ({
   const isLowHealth = healthPct <= 30;
   const isLowTime = !endless && seconds <= 10;
   // 弹药栏显示本局已开启的射击选项，换弹期间优先显示进度。
-  const fireMode = autoFire ? (aimAssist ? '自动 · 辅助' : '自动射击') : (aimAssist ? '辅助瞄准' : '霓虹脉冲');
+  const fireMode = aimAssist ? '辅助瞄准' : '霓虹脉冲';
 
   return (
     <div className="hud-root">

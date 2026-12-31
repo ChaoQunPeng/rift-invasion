@@ -565,8 +565,7 @@ export class GameEngine {
         this.health = Math.min(MAX_HEALTH, this.health + 5 * store.levels.drain);
       }
       score += Math.round(enemy.config.scoreValue * comboMultiplier(combo));
-      const color = enemy.role === 'lord' ? 0xe879f9 : enemy.type === 'eye' ? 0x22d3ee : enemy.type === 'bug' ? 0xfb923c : 0xf472b6;
-      this.particles.spawnDeathExplosion(enemy.root.position, color);
+      this.particles.spawnDeathExplosion(enemy.root.position, enemy.burstColor);
       this.audio.playEnemyDeath(enemy.root.position);
       if (enemy.role === 'lord') victory = true;
     }

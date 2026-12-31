@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "generator": "agent-tool",
+  "width": 1080,
+  "height": 1920,
+  "sha256": "8f3c476dcc44b5f215cc52858c9aec0fa87565a4ca5d7eae97f0eb9d33d0f354",
+  "review": "创作者提供的封面，三只果冻和文字均在安全区内，文字清晰，无裁切、重影或手机边框，保留原图无按钮设计。",
+  "sourceMetrics": {
+    "width": 941,
+    "height": 1672,
+    "aspectRatio": 0.5628,
+    "croppedAxis": "none",
+    "cropRatio": 0,
+    "targetAspect": "9:16"
+  },
+  "savedAt": "2026-12-31T06:36:29.512Z"
+}

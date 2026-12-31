@@ -109,11 +109,9 @@ function Panel({ game }: { game: Controls }) {
       </View>
       {paused ? <View className="shooting-options" style={pauseLayout.options}>
         {/* 暂时隐藏辅助瞄准开关，战斗仍沿用玩家已保存的设置。 */}
-        <View className="option" onClick={() => game.toggle('autoFire')}>自动射击<Text>{h.autoFire ? '已开启' : '关闭'}</Text></View>
-        <View className="option" onClick={game.toggleSound}>战斗音效<Text>{game.soundOn ? '已开启' : '关闭'}</Text></View>
-        <View className="option" onClick={() => game.toggleVideo()}>实景相机<Text>{game.video}</Text></View>
-        {game.cameraOn && <View className="option" onClick={game.switchMode}>画面模式<Text>{game.pixels ? '切回原生' : '切换合成'}</Text></View>}
-        <View className="option" onClick={game.toggleMotion}>体感瞄准<Text>{game.wantMotion ? '已开启' : '关闭'}</Text></View>
+        {/* 两项文案都表示点击后执行的操作，相机开启时默认使用原生叠加。 */}
+        <View className="option" onClick={game.toggleSound}>战斗音效<Text>{game.soundOn ? '关闭' : '开启'}</Text></View>
+        <View className="option" onClick={() => game.toggleVideo()}>实景相机<Text>{game.cameraOn ? '关闭' : '开启'}</Text></View>
       </View> : <>
         <View className="result-grid" style={{ margin: 0 }}>{[
           ['生存时间', h.seconds.toFixed(1) + 's'], ['击杀数量', h.kills], ['射击次数', h.shots],

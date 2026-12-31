@@ -59,7 +59,7 @@ export function BattleHud({ game, top }: { game: Controls; top: number }) {
         </View>
       </View>
     </View>
-    {!game.motionOn && <View className="drag-tip" style={{ top: top + 120 + 'px' }}>滑动瞄准 · 暂停可设置体感与实景</View>}
+    {!game.motionOn && <View className="drag-tip" style={{ top: top + 120 + 'px' }}>滑动瞄准 · 暂停可设置实景相机</View>}
     <View className="edge-indicators-layer">
       {h.indicators.map(item => <View key={item.id} className={'edge-indicator' + (item.urgent ? ' urgent' : '')}
         style={{ left: item.left + '%', top: 'clamp(min(37%, ' + (top + 108) + 'px), ' + item.top + '%, calc(100% - min(36%, 140px + var(--safe-bottom))))',
@@ -107,7 +107,7 @@ export function BattleHud({ game, top }: { game: Controls; top: number }) {
           </View>
           <View className="bar-track ammo-track"><View className={'bar-fill ammo-fill' + (h.reload ? ' reloading' : '')}
             style={{ width: h.reload ? reload : h.ammo * 100 / MAGAZINE_SIZE + '%' }} /></View>
-          <View className="ammo-hint">{h.reload ? '换弹 ' + reload : [h.aimAssist && '辅助', h.autoFire && '自动'].filter(Boolean).join(' · ') || '霓虹脉冲'}</View>
+          <View className="ammo-hint">{h.reload ? '换弹 ' + reload : h.aimAssist ? '辅助' : '霓虹脉冲'}</View>
         </View>
         <View className={'reload-btn' + (!h.reload && h.ammo < MAGAZINE_SIZE ? ' ready' : '')} onClick={game.reload}>
           ↻ {h.reload ? '换弹中' : '换弹'}

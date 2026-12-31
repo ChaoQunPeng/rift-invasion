@@ -6,22 +6,13 @@ import * as THREE from 'three';
  */
 export const JELLY_PALETTE = {
   // 普通怪 · 果冻小幽灵（青蓝/薄荷）
-  wispBody: 0x22d3ee,
+  wispBody: 0x16e6dd,
   wispRim: 0x67e8f9,
-  wispAccent: 0xa78bfa,
-  wispCore: 0xcffafe,
+  wispAccent: 0x239dea,
 
   // 护甲怪 · 棱镜盾灵（粉紫）
-  shieldBody: 0xf472b6,
   shieldRim: 0xf9a8d4,
   shieldAccent: 0xc084fc,
-  shieldCore: 0xfce7f3,
-
-  // 突袭怪 · 独眼电球（暖橙/电黄）
-  sparkBody: 0xfb923c,
-  sparkRim: 0xfacc15,
-  sparkAccent: 0xf97316,
-  sparkCore: 0xfef08a,
 
   // Boss · 次元大眼领主（紫罗兰 + 霓虹青）
   lordBody: 0xa855f7,
@@ -46,9 +37,18 @@ const JELLY_VERTEX_SHADER = /* glsl */ `
   varying vec3 vViewNormal;
   varying vec3 vViewPos;
   varying float vLocalY;
+  #ifdef WISP_FACE
+    varying vec3 vRest;
+  #endif
 
   void main() {
     vec3 p = position;
+    #ifdef WISP_FACE
+      // 五官随果冻表面一起变形，裙摆只在下缘轻摆。
+      vRest = position;
+      p.y += 0.045 * (1.0 - smoothstep(-0.72, -0.32, p.y))
+        * sin(uTime * 4.0 + uPhase + p.x * 4.0 + p.z * 3.0);
+    #endif
 
     // 轻柔的果冻呼吸弹性缩放（基于单位球体坐标，兼容所有体型复用）
     float breath = sin(uTime * 2.8 + uPhase) * 0.032 * uWobbleAmp;
@@ -94,6 +94,9 @@ const JELLY_FRAGMENT_SHADER = /* glsl */ `
   varying vec3 vViewNormal;
   varying vec3 vViewPos;
   varying float vLocalY;
+  #ifdef WISP_FACE
+    varying vec3 vRest;
+  #endif
 
   void main() {
     vec3 N = normalize(vViewNormal);
@@ -134,6 +137,38 @@ const JELLY_FRAGMENT_SHADER = /* glsl */ `
     // 中心适度透出内部发光核心，边缘高饱和更不透明
     float alpha = mix(uOpacity * 0.66, min(1.0, uOpacity + 0.28), fresnel);
     alpha = clamp(alpha + spec * 0.22, 0.0, 1.0);
+
+    #ifdef WISP_FACE
+      // 额头和侧面的柔光倒影，保持中心清透，避免额外的环境贴图。
+      float glaze = max(dot(N, normalize(vec3(-0.45, 0.65, 0.63))), 0.0);
+      float gleam = smoothstep(0.972, 0.995, glaze);
+      col += vec3(0.48, 0.82, 0.96) * (gleam + 0.22 * pow(glaze, 8.0));
+      alpha = min(1.0, alpha + 0.28 * gleam + 0.10);
+      if (vRest.z > 0.0) {
+        // 弧形上唇与圆弧下缘相交形成开口笑，舌尖裁在嘴内。
+        vec2 q = (vRest.xy - vec2(0.0, -0.19)) / vec2(0.205, 0.20);
+        #ifdef CYCLOPS
+          q.y += 0.28;
+        #endif
+        float mouth = 1.0 - smoothstep(0.92, 1.04, max(length(q), q.y + 0.93 - 0.35*q.x*q.x));
+        float tongue = 1.0 - smoothstep(0.91, 1.05, length((q - vec2(0.0, -0.94)) * vec2(1.25, 1.85)));
+        col = mix(col, mix(vec3(0.19, 0.035, 0.16), vec3(1.0, 0.36, 0.54), tongue), mouth);
+        // 小虎牙裁在嘴内，萌芽果冻的酒窝跟随脸颊形变。
+        #ifdef FANGS
+          float tooth = abs(abs(q.x) - 0.55) + (0.17 - q.y) * 0.45;
+          col = mix(col, vec3(1.0), mouth * (1.0 - smoothstep(0.17, 0.22, tooth)));
+        #endif
+        #ifdef DIMPLES
+          float cheek = length((abs(vRest.xy) - vec2(0.52, 0.18)) * vec2(7.0, 14.0));
+          if (vRest.y < 0.0) col = mix(col, vec3(1.0, 0.47, 0.56), 0.7 * (1.0 - smoothstep(0.4, 1.0, cheek)));
+        #endif
+        alpha = mix(alpha, 1.0, mouth);
+        // 左右脸颊各一颗清透的小气泡。
+        vec2 bead = (vRest.xy - vec2(sign(vRest.x)*0.75, -0.13 + vRest.x*0.09)) * 17.0;
+        float ring = 1.0 - smoothstep(0.06, 0.32, abs(length(bead)-0.8));
+        col += vec3(0.42, 0.7, 0.8) * ring * (0.55 - 0.3 * bead.y);
+      }
+    #endif
 
     // 受击闪白（~80ms 强白叠加）
     col = mix(col, vec3(1.0, 1.0, 1.0), uFlash);
@@ -206,16 +241,64 @@ function createZigzagArcGeometry(): THREE.BufferGeometry {
   return new THREE.TubeGeometry(curve, 12, 0.024, 4, false);
 }
 
+/** 单次塑形的八瓣软裙，收拢底面并重算法线，让高光沿每瓣转折。 */
+function createWispBody(): THREE.BufferGeometry {
+  const geometry = new THREE.SphereGeometry(1, 48, 24);
+  const vertices = geometry.getAttribute('position');
+  for (let i = 0; i < vertices.count; i++) {
+    const x = vertices.getX(i), y = vertices.getY(i), z = vertices.getZ(i);
+    if (y >= 0) continue;
+    const lobe = Math.cos(8 * Math.atan2(z, x));
+    const skirt = Math.sin(-y * Math.PI) ** 2;
+    const radius = 1 + skirt * (0.22 + 0.065 * lobe);
+    const toe = Math.sin(Math.PI * y * y) ** 2;
+    vertices.setXYZ(i, x * radius, y * 0.72 - toe * (0.20 + 0.12 * lobe), z * radius);
+  }
+  geometry.computeVertexNormals();
+  return geometry;
+}
+
+/** 根部圆润、顶端收尖的叶片，火苗也复用这一轮廓。 */
+function createPetal(): THREE.BufferGeometry {
+  const geometry = new THREE.SphereGeometry(1, 10, 8);
+  const points = geometry.getAttribute('position');
+  for (let i = 0; i < points.count; i++) {
+    const y = points.getY(i);
+    points.setXYZ(i, points.getX(i) * (1 - 0.72 * y), y, points.getZ(i));
+  }
+  geometry.computeVertexNormals();
+  return geometry;
+}
+
 /**
  * 跨所有果冻灵体共享的基础几何体与模板 ShaderMaterial，避免反复编译着色器与创建缓冲。
  */
 export class SharedJellyAssets {
+  public readonly petal = createPetal();
+  public readonly gem = new THREE.SphereGeometry(1, 4, 2);
+  public readonly wispBody = createWispBody();
+  // 蓝色果冻的虹膜在球面上直接绘制渐变和四角星，沿用原有白色反光点。
+  public readonly wispIris = new THREE.ShaderMaterial({
+    vertexShader: `
+      varying vec2 iris;
+      void main() {
+        iris = normal.xy;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }`,
+    fragmentShader: `
+      varying vec2 iris;
+      void main() {
+        vec3 c = mix(vec3(0.32, 0.25, 0.82), vec3(0.035, 0.025, 0.16), smoothstep(-1.0, 0.32, iris.y));
+        vec2 d = sqrt(abs(iris - vec2(-0.31, -0.32)));
+        float star = 1.0 - smoothstep(0.46, 0.60, d.x + d.y);
+        gl_FragColor = vec4(mix(c, vec3(1.0), star), 1.0);
+      }`,
+  });
   public readonly unitSphere = new THREE.SphereGeometry(1, 20, 16);
   public readonly coreSphere = new THREE.SphereGeometry(0.28, 12, 10);
   public readonly eyeSclera = new THREE.SphereGeometry(0.16, 12, 10);
   public readonly eyePupil = new THREE.SphereGeometry(0.088, 10, 8);
   public readonly eyeHighlight = new THREE.SphereGeometry(0.036, 8, 6);
-  public readonly sparkRing = new THREE.TorusGeometry(0.22, 0.026, 6, 20);
   public readonly zigzagArc = createZigzagArcGeometry();
   public readonly haloRing = new THREE.TorusGeometry(0.84, 0.028, 8, 32);
   public readonly eliteRing = new THREE.TorusGeometry(1.12, 0.038, 8, 36);
@@ -282,12 +365,15 @@ export class SharedJellyAssets {
   }
 
   public dispose(): void {
+    this.petal.dispose();
+    this.gem.dispose();
+    this.wispBody.dispose();
+    this.wispIris.dispose();
     this.unitSphere.dispose();
     this.coreSphere.dispose();
     this.eyeSclera.dispose();
     this.eyePupil.dispose();
     this.eyeHighlight.dispose();
-    this.sparkRing.dispose();
     this.zigzagArc.dispose();
     this.haloRing.dispose();
     this.eliteRing.dispose();
@@ -318,7 +404,7 @@ export function disposeSharedJellyAssets(): void {
 }
 
 /** 构造一只可爱的发光大眼睛（白色眼白 + 深色瞳孔 + 高光点），用于盯人与眨眼动画。 */
-export function buildJellyEye(scale = 1, pupilMatOverride?: THREE.Material): THREE.Group {
+export function buildJellyEye(scale = 1, pupilMatOverride?: THREE.Material, wispSide = 0): THREE.Group {
   const assets = getSharedJellyAssets();
   const eye = new THREE.Group();
 
@@ -330,6 +416,11 @@ export function buildJellyEye(scale = 1, pupilMatOverride?: THREE.Material): THR
   const pupil = new THREE.Mesh(assets.eyePupil, pupilMatOverride ?? assets.pupilMat);
   pupil.position.set(0, -0.01, 0.068);
   pupil.scale.set(1, 1.05, 0.62);
+  // 蓝色双眼果冻使用更大的椭圆虹膜，瞳孔向鼻侧偏移一点。
+  if (wispSide) {
+    pupil.scale.set(1.19, 1.31, 0.62);
+    pupil.position.x = -wispSide * 0.012;
+  }
   pupil.renderOrder = 3;
   eye.add(pupil);
 
@@ -350,4 +441,115 @@ export function jellyPopScale(t: number): number {
   if (t >= 1) return 1;
   const eased = 1 - Math.pow(1 - t, 3);
   return eased + Math.sin(t * Math.PI) * Math.pow(t, 0.62) * 0.24;
+}
+
+// 配色只负责视觉表现，红绿变体沿用普通果冻的战斗类型。
+export const jellySkins = {
+  sky: { color: JELLY_PALETTE.wispBody, rimColor: JELLY_PALETTE.wispRim, accentColor: JELLY_PALETTE.wispAccent },
+  spark: { color: 0xffdf45, rimColor: 0xfff077, accentColor: 0xff8519 },
+  flame: { color: 0xff5955, rimColor: 0xffab75, accentColor: 0xd81846 },
+  sprout: { color: 0x9eef54, rimColor: 0xc4ff82, accentColor: 0x00b581 },
+  prism: { color: 0xc18aff, rimColor: 0xffbeff, accentColor: 0x7845ed },
+} as const;
+export type JellySkin = keyof typeof jellySkins;
+
+/** 推广卡和战斗共用同一套造型。每只仅持有自己的动效材质，几何体归画布所有。 */
+export function buildJellyFamily(skin: JellySkin, phase: number, eyeRig = new THREE.Group()) {
+  const assets = getSharedJellyAssets();
+  const root = new THREE.Group();
+  const crest = new THREE.Group();
+  root.add(eyeRig, crest);
+  const tint = { ...jellySkins[skin], opacity: 0.94, phase };
+  const bodyMat = assets.createJellyMaterial(tint);
+  bodyMat.defines = { WISP_FACE: 1, ...(skin === 'flame' ? { FANGS: 1 } : {}),
+    ...(skin === 'sprout' ? { DIMPLES: 1 } : {}), ...(skin === 'spark' ? { CYCLOPS: 1 } : {}) };
+  const body = new THREE.Mesh(assets.wispBody, bodyMat);
+  body.scale.set(0.64, 0.66, 0.60);
+  body.renderOrder = 1;
+  root.add(body);
+
+  // 独眼上移给笑嘴留出空间，其余成员保持蓝色果冻的眼距。
+  const eyeScale = skin === 'spark' ? 1.62 : 1.26;
+  const eyes = (skin === 'spark' ? [0] : [-1, 1]).map(side => {
+    const eye = buildJellyEye(eyeScale, assets.wispIris, side);
+    eye.position.set(side * 0.226, side ? 0.136 : 0.17, side ? 0.55 : 0.58);
+    eye.rotation.y = side * 0.20;
+    eyeRig.add(eye);
+    return eye;
+  });
+  const handMat = assets.createJellyMaterial(tint);
+  const hands = [-1, 1].map(side => {
+    const hand = new THREE.Mesh(assets.coreSphere, handMat);
+    hand.scale.set(0.94, 0.49, 0.52);
+    hand.position.set(side * 0.61, -0.10, 0.22);
+    hand.renderOrder = 2;
+    root.add(hand);
+    return hand;
+  });
+
+  // 头饰以轮廓区分家族成员，低面数配件复用同一份材质。
+  const trim = new THREE.MeshBasicMaterial({
+    color: skin === 'sprout' ? 0x80e83a : skin === 'flame' ? 0xff922d : tint.rimColor,
+    transparent: true, opacity: 0.94,
+  });
+  crest.position.y = 0.65;
+  if (skin === 'sky') {
+    const halo = new THREE.Mesh(assets.haloRing, trim);
+    halo.scale.set(0.46, 0.46, 0.80);
+    halo.rotation.x = Math.PI * 0.42;
+    crest.add(halo);
+  } else if (skin === 'spark' || skin === 'sprout') {
+    for (const side of [-1, 1]) {
+      if (skin === 'spark') {
+        const bolt = new THREE.Mesh(assets.zigzagArc, trim);
+        bolt.position.set(side * 0.32, 0.09, 0);
+        bolt.rotation.z = Math.PI / 2 - side * 0.48;
+        bolt.scale.set(0.85, 0.72, 1);
+        crest.add(bolt);
+      } else {
+        const leaf = new THREE.Mesh(assets.petal, trim);
+        leaf.scale.set(0.112, 0.245, 0.064);
+        leaf.position.set(side * 0.145, 0.125, 0);
+        leaf.rotation.z = -side * 0.92;
+        crest.add(leaf);
+      }
+    }
+  } else {
+    // 橙红火苗向一侧弯曲，紫色三棱冠则保持对称。
+    const fire = skin === 'flame';
+    for (const side of [-1, 0, 1]) {
+      const tip = new THREE.Mesh(fire ? assets.petal : assets.gem, trim);
+      tip.position.set(side * 0.172, side ? 0.014 : 0.102, 0);
+      tip.scale.set(fire ? 0.147 : 0.132, side ? 0.19 : 0.27, 0.12);
+      tip.rotation.z = -side * 0.38 - (fire ? 0.32 : 0);
+      crest.add(tip);
+    }
+  }
+
+  /** 只修改局部姿态，角色移动、碰撞和攻击时序由战斗引擎管理。 */
+  function pose(age: number, attacking: boolean) {
+    const beat = age * (skin === 'flame' ? 5.6 : 3.2) + phase;
+    if (skin === 'sky') {
+      crest.position.y = 0.80 + Math.sin(beat) * 0.045;
+      crest.rotation.y = Math.sin(beat * 0.65) * 0.14;
+    } else if (skin === 'sprout') {
+      root.position.y = Math.abs(Math.sin(beat)) * 0.085;
+      crest.rotation.z = Math.sin(beat) * 0.22;
+    } else if (skin === 'flame') {
+      crest.scale.y = 1 + Math.sin(beat * 2) * 0.18;
+      root.rotation.z = Math.sin(beat) * 0.085;
+    } else if (skin === 'spark') {
+      crest.rotation.z = Math.sin(age * 15) * (attacking ? 0.19 : 0.08);
+    } else {
+      crest.rotation.y = Math.sin(beat) * 0.25;
+    }
+    const lift = attacking ? 0.58 : 0.12;
+    for (let i = 0; i < 2; i++) {
+      const side = i === 0 ? -1 : 1;
+      const swing = Math.sin(beat + side * 1.2);
+      hands[i].rotation.z = side * (lift + swing * 0.32);
+      hands[i].position.y = -0.13 + lift * 0.18 + swing * 0.065;
+    }
+  }
+  return { root, eyeRig, eyes, eyeScale, bodyMat, handMat, trim, pose };
 }

@@ -6,7 +6,8 @@ export default defineAppConfig({
     backgroundTextStyle: 'light',
     navigationStyle: 'custom',
     navigationBarBackgroundColor: '#ffffff',
-    navigationBarTitleText: '兴趣卡落地页',
+    // 未单独设置导航标题的页面沿用游戏名称。
+    navigationBarTitleText: '果冻来袭',
     navigationBarTextStyle: 'black',
   },
 })

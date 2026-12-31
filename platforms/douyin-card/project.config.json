@@ -1,7 +1,7 @@
 {
   "miniprogramRoot": "./dist",
   "projectname": "microapp",
-  "description": "兴趣卡落地页空项目",
+  "description": "果冻来袭",
   "appid": "touristappid",
   "setting": {
     "urlCheck": true,

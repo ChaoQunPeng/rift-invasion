@@ -112,7 +112,7 @@ export function createEndless(three: ScopedThreejs, scene: ThreeScene, camera: T
         state.profile = { ...state.profile, discovered: [...state.profile.discovered, species] }
         save(state.profile)
       }
-      particles.spawnDeathExplosion(enemy.root.position, enemy.type === 'eye' ? 0x22d3ee : enemy.type === 'bug' ? 0xfb923c : 0xf472b6)
+      particles.spawnDeathExplosion(enemy.root.position, enemy.burstColor)
     }
     // 多目标脉冲统一播一次反馈，击杀优先于暴击和普通命中。
     const marker = state.kills > before ? 'kill' : state.crits > crits ? 'crit' : 'hit'
@@ -208,8 +208,8 @@ export function createEndless(three: ScopedThreejs, scene: ThreeScene, camera: T
       previousPhase = state.phase
       enter('archive')
     },
-    // 辅助瞄准与自动开火独立，遵循 H5 武器系统的优先级。
-    toggle(key: 'autoFire' | 'aimAssist') {
+    // 暂停菜单只允许切换辅助瞄准，并保存到本机。
+    toggle(key: 'aimAssist') {
       state[key] = !state[key]
       state.profile = { ...state.profile, [key]: state[key] }
       save(state.profile)

@@ -15,7 +15,7 @@ function adaptCardSpawns(sourceText) {
     [/this\.spawnTimer = 0\.5;/, 'this.spawnTimer = 0;'],
     [/this\.wave\?\.id === 'intro' && this\.spawnedTotal === 0/, 'this.spawnedTotal === 0'],
     // 首只眼怪停留 1.5 秒，不影响后续随机刷怪。
-    [/(new Enemy\(type, pos, speedMult, false, elite \? 'elite' : 'normal')\);/, '$1, this.spawnedTotal === 0 ? 1.5 : 0);'],
+    [/, 0, eyeSkin\);/, ', this.spawnedTotal === 0 ? 1.5 : 0, eyeSkin);'],
     [/经典模式按局内秒数推进，生存模式沿用原刷怪曲线。/, '兴趣卡按无尽波次控制刷怪，怪物成长仍使用 elapsedProgress。'],
     [/classicTime: number \| null\): EnemyUpdateEvents/, 'classicTime: number | null, cardWave: number): EnemyUpdateEvents'],
     [/\/\/ 各画质沿用[^\n]+\n +const targetMax = [^;]+;/, 'const { interval, limit: targetMax } = cardSpawnStage(cardWave);'],
@@ -78,6 +78,23 @@ ${rules.map(s => s.getText()).join('\n')}
 export function createCombat(THREE: ScopedThreejs) {
 ${body}
   return { EnemyManager, WeaponSystem, ParticleSystem, RadarSystem, emptyLevels, disposeBugArmor }
+}
+`)
+
+// 推广页独立打包，只同步造型模块，避免引入战斗引擎和第二份手写模型。
+const visuals = scoped('JellyVisuals')
+const visualTypes = aliases.filter(alias => visuals.includes('CardTypes.' + alias.trim().split(' ')[1]))
+writeFileSync(new URL('../platforms/douyin-card/opencard/src/engine/jelly.ts', import.meta.url),
+  `// 由 scripts/sync-card-engine.mjs 同步，修改源文件 src/engine/JellyVisuals.ts。
+import type { ScopedThreejs } from '@open-dy/threejs'
+declare namespace CardTypes {
+${visualTypes.join('\n')}
+}
+
+/** 几何体、着色器只在本张推广卡画布内共享。 */
+export function createJellyGallery(THREE: ScopedThreejs) {
+${visuals}
+  return { buildJellyFamily, disposeSharedJellyAssets }
 }
 `)
 

@@ -1,3 +1,4 @@
+import { LIVE_CAMERA_ENABLED } from '../../engine/cardScene'
 import { Camera, Canvas, Text, View } from '@tarojs/components'
 import { useCustomNavLayout } from '@/hooks/use-custom-nav-layout'
 import { useCardPlatform } from '../../engine/useCardPlatform'
@@ -9,7 +10,7 @@ import './index.css'
 
 type Controls = ReturnType<typeof useCardPlatform>
 
-// 自动开局时安全提示覆盖原生预览，进入战斗后才开启体感。
+// 自动开局时先展示安全提示，进入战斗后才开启体感。
 function Home({ game, top }: { game: Controls; top: number }) {
   // 推广页已经确认开局，准备期间隐藏首页按钮，失败时保留原有重试入口。
   if (game.autoStart && !game.failed) {
@@ -32,7 +33,7 @@ function Home({ game, top }: { game: Controls; top: number }) {
       <View className="guard-stack">
         <View className="guard-space guard-before" />
         <View className="guard-heading">
-          <View className="home-tag">AR 霓虹果冻灵体 · 3DoF 体感射击</View>
+          <View className="home-tag">星空防线 · 3DoF 体感射击</View>
           <View className="home-title">果冻来袭</View>
           <View className="home-subtitle">JELLY INVASION</View>
           <View className="home-record">无尽挑战 · 最高分 {record}
@@ -109,9 +110,9 @@ function Panel({ game }: { game: Controls }) {
       </View>
       {paused ? <View className="shooting-options" style={pauseLayout.options}>
         {/* 暂时隐藏辅助瞄准开关，战斗仍沿用玩家已保存的设置。 */}
-        {/* 两项文案都表示点击后执行的操作，相机开启时默认使用原生叠加。 */}
+        {/* 虚拟星空模式不提供实景入口。 */}
         <View className="option" onClick={game.toggleSound}>战斗音效<Text>{game.soundOn ? '关闭' : '开启'}</Text></View>
-        <View className="option" onClick={() => game.toggleVideo()}>实景相机<Text>{game.cameraOn ? '关闭' : '开启'}</Text></View>
+        {LIVE_CAMERA_ENABLED && <View className="option" onClick={() => game.toggleVideo()}>实景相机<Text>{game.cameraOn ? '关闭' : '开启'}</Text></View>}
       </View> : <>
         <View className="result-grid" style={{ margin: 0 }}>{[
           ['生存时间', h.seconds.toFixed(1) + 's'], ['击杀数量', h.kills], ['射击次数', h.shots],
@@ -136,16 +137,16 @@ function Panel({ game }: { game: Controls }) {
   </View>
 }
 
-// 实景与透明 WebGL 画布铺满屏幕，交互区避开抖音导航胶囊。
+// 星空与战斗共用 WebGL 画布铺满屏幕，交互区避开抖音导航胶囊。
 export default function Index() {
   const game = useCardPlatform()
   const { hud, cameraOn, pixels, beginAim, drag, closeVideo } = game
   const { paddingTop } = useCustomNavLayout()
-  // 取景和战斗画布同步震动，准星、雷达与触控热区始终保持原位。
+  // 星空和战斗画布同步震动，准星、雷达与触控热区始终保持原位。
   const dying = hud.phase === 'dying'
   const impact = dying ? ' fatal-impact' : hud.pulse > 0 ? ' pulse-impact' : ''
   return <View className="guard">
-      {cameraOn && <Camera
+      {LIVE_CAMERA_ENABLED && cameraOn && <Camera
         className={pixels ? 'absolute left-0 top-0 w-1 h-1' : 'absolute inset-0 w-full h-full' + impact}
         devicePosition="back" flash="off" frameSize="medium"
         onStop={() => closeVideo('相机中断 · 可重开')}

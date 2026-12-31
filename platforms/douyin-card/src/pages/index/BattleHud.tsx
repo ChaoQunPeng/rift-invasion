@@ -59,7 +59,7 @@ export function BattleHud({ game, top }: { game: Controls; top: number }) {
         </View>
       </View>
     </View>
-    {!game.motionOn && <View className="drag-tip" style={{ top: top + 120 + 'px' }}>滑动瞄准 · 暂停可设置实景相机</View>}
+    {!game.motionOn && <View className="drag-tip" style={{ top: top + 120 + 'px' }}>滑动屏幕瞄准</View>}
     <View className="edge-indicators-layer">
       {h.indicators.map(item => <View key={item.id} className={'edge-indicator' + (item.urgent ? ' urgent' : '')}
         style={{ left: item.left + '%', top: 'clamp(min(37%, ' + (top + 108) + 'px), ' + item.top + '%, calc(100% - min(36%, 140px + var(--safe-bottom))))',

@@ -1,3 +1,4 @@
+import { LIVE_CAMERA_ENABLED } from './cardScene'
 import { AudioManager } from './AudioManager'
 import { blankProfile, initialHud, type Profile } from './GameEngine'
 import { useEffect, useRef, useState } from 'react'
@@ -33,13 +34,14 @@ export function useCardPlatform() {
     setSoundOn(!soundOn)
   }
   const inForeground = useRef(true)
-  // 推广页已确认开始，首屏就挂载原生相机，与画布初始化并行。
-  const [cameraOn, setCamera] = useState(autoStart)
-  const previewAttempted = useRef(autoStart)
+  // 自动开局只代表进入战斗，是否允许取景由发行配置决定。
+  const preview = LIVE_CAMERA_ENABLED && autoStart
+  const [cameraOn, setCamera] = useState<boolean>(preview)
+  const previewAttempted = useRef<boolean>(preview)
   const [pixels, setPixels] = useState(false)
-  const wantCamera = useRef(true)
+  const wantCamera = useRef<boolean>(LIVE_CAMERA_ENABLED)
   const [motionOn, setMotion] = useState(false)
-  const [video, setVideo] = useState(autoStart ? '原生叠加' : '实景关闭')
+  const [video, setVideo] = useState(preview ? '原生叠加' : '实景关闭')
   const [motion, setStatus] = useState('拖动瞄准')
   const [hud, setHud] = useState(() => ({ ...initialHud, profile: readProfile() }))
   const inBattle = hud.phase === 'playing'
@@ -63,6 +65,7 @@ export function useCardPlatform() {
   }
   // 原生取景不依赖初始化回调。用户关闭后，切回页面时保留其选择。
   function enableVideo() {
+    if (!LIVE_CAMERA_ENABLED) return
     wantCamera.current = true
     setPixels(false)
     setVideo('原生叠加')
@@ -83,7 +86,7 @@ export function useCardPlatform() {
   }
   // 相机已挂载后再切换到像素模式，不依赖可能缺失的 initdone 事件。
   useEffect(() => {
-    if (!inBattle || !visible || !cameraOn || !pixels || !model.current) return
+    if (!LIVE_CAMERA_ENABLED || !inBattle || !visible || !cameraOn || !pixels || !model.current) return
     let active = true
     const timer = setTimeout(() => {
       if (active) setVideo('未收到帧 · 请切回原生')
@@ -188,13 +191,13 @@ export function useCardPlatform() {
   }
   // 挂载完成前不允许进入战斗。
   const [mounted, setMounted] = useState(false)
-  // 提示与画布准备完成后直接开局，复用已挂载的相机。
+  // 提示与画布准备完成后直接开局，不依赖取景权限。
   useEffect(() => {
     if (!autoStart || !mounted || !noticeRead || !inForeground.current) return
     restart()
     setAutoStart(false)
   }, [autoStart, mounted, noticeRead])
-  // 普通首页不申请权限，自动开局的安全提示期间仅取景，不启动战斗和体感。
+  // 普通首页不申请权限，自动开局的安全提示期间不启动战斗和体感。
   useEffect(() => {
     if (hud.phase === 'home' && autoStart && visible && !failed) {
       // 从后台返回或重试画布初始化时，重新挂载已释放的相机。

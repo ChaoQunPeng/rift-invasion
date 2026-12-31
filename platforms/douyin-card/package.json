@@ -39,7 +39,7 @@
   "dependencies": {
     "@open-dy/lucide-taro": "^0.1.19",
     "@open-dy/threejs": "^0.1.1",
-    "@open-dy/vibecoding-sdk-taro": "^0.1.35",
+    "@open-dy/vibecoding-sdk-taro": "^0.1.36",
     "@tarojs/components": "4.2.0",
     "@tarojs/plugin-framework-react": "4.2.0",
     "@tarojs/plugin-platform-h5": "4.2.0",
@@ -64,7 +64,7 @@
     "@eslint/compat": "^2.0.0",
     "@eslint/eslintrc": "^3.3.1",
     "@eslint/js": "^9.18.0",
-    "@open-dy/vibecoding-cli": "^0.1.57",
+    "@open-dy/vibecoding-cli": "^0.1.58",
     "@tailwindcss/postcss": "^4.2.1",
     "@tarojs/cli": "4.2.0",
     "@tarojs/plugin-inject": "4.2.0",

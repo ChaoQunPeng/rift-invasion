@@ -1,4 +1,4 @@
-export type GamePhase = 'home' | 'playing' | 'paused' | 'upgrading' | 'victory' | 'defeat';
+export type GamePhase = 'home' | 'playing' | 'dying' | 'paused' | 'upgrading' | 'victory' | 'defeat';
 
 export type ControlMode = 'ar' | 'desktop';
 

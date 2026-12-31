@@ -118,8 +118,11 @@ export const HUD: React.FC<HUDProps> = ({
       {/* Screen-edge red damage flash */}
       <div className={`damage-vignette ${showDamageFlash ? 'active' : ''} ${damageFlashEnhanced ? 'enhanced' : ''}`} />
       {showKillFeedback && <div key={`kill-flash-${screenShakeSeq}`} className="kill-feedback-flash" />}
-      {pulseAt > 0 && performance.now() - pulseAt < 500 && (
-        <div key={pulseAt} className="pulse-wave" />
+      {pulseAt > 0 && performance.now() - pulseAt < 1000 && (
+        <div key={pulseAt} className="pulse-wave" aria-hidden="true">
+          {/* 三道波前共用释放时间，动画在 CSS 中错峰扩散。 */}
+          <i /><i /><i />
+        </div>
       )}
 
       {/* 同方向只显示最紧急的威胁，红色双箭头代表即将攻击 */}
@@ -311,10 +314,19 @@ export const HUD: React.FC<HUDProps> = ({
         {/* 脉冲独立于射击与换弹，尚未充满时仅展示进度。 */}
         {!targetMode && (
           <button type="button" className="pulse-button" disabled={!charged} onClick={onPulse}
-            title="对画面内的敌人造成 80 点伤害 (Q)">
-            <strong>{controlMode === 'desktop' && 'Q · '}脉冲</strong>
-            <span>{charged ? '释放' : `${pulseCharge} / ${PULSE_COST}`}</span>
-            <i style={{ width: `${100 * pulseCharge / PULSE_COST}%` }} />
+            title="释放 360° 脉冲，清除普通怪、击破护盾并重创精英和领主 (Q)">
+            {/* 环形进度从顶部顺时针增长，仅重建闪电以重播获得能量的反馈。 */}
+            <svg className="pulse-meter" viewBox="0 0 36 36" aria-hidden="true">
+              <circle cx="18" cy="18" r="16" opacity=".24" />
+              <circle cx="18" cy="18" r="16" pathLength="100" strokeDasharray="100"
+                strokeDashoffset={100 * (1 - pulseCharge / PULSE_COST)} transform="rotate(-90 18 18)" />
+              <path key={pulseCharge} className={pulseCharge > 0 ? 'pulse-gain' : undefined}
+                d="M21 6 9 20h8l-2 10 12-15h-8z" />
+            </svg>
+            <span>
+              {charged ? (controlMode === 'desktop' ? 'Q · 脉冲' : '脉冲就绪') : '脉冲充能'}
+              <strong>{charged ? '点击释放' : `${pulseCharge}/${PULSE_COST}`}</strong>
+            </span>
           </button>
         )}
         {/* Bottom-left: 360° Mini Radar */}

@@ -188,7 +188,8 @@ export default function IndexPage() {
     // 只在玩家点击后进入本卡落地页，预览与线上环境由宿主 SDK 选择。
     enterGame.current = () => {
       setLaunchFailed(false);
-      void navigateToMiniProgram(taro, { path: "pages/index/index" }).catch(
+      // 只有推广页的开始按钮携带开局标记，普通入口仍展示首页。
+      void navigateToMiniProgram(taro, { path: "pages/index/index?autoStart=1" }).catch(
         () => {
           if (mountedRef.current) setLaunchFailed(true);
         },
@@ -220,16 +221,15 @@ export default function IndexPage() {
         className="widget-body"
         __lynx_timing_flag="__lynx_timing_actual_fmp"
       >
+        {/* 卡片数据加载完成后，在模型上方原位显示迎战提示。 */}
         <Text className="label">
-          {isLoading && !cardData
-            ? "正在唤醒精灵"
-            : cardData?.views.initial.title}
+          {isLoading && !cardData ? "正在唤醒精灵" : "快来阻击来袭的果冻吧"}
         </Text>
         <Canvas className="stage" type="webgl" id="wisp" onClick={tap} />
         {failed && <Text className="hint" onClick={retry}>精灵加载失败，点击重试</Text>}
         <View className="action" onClick={() => enterGame.current?.()}>
           <Text className="caption">
-            {launchFailed ? "打开失败 · 点击重试" : "开始游戏"}
+            {launchFailed ? "打开失败 · 点击重试" : "立即迎战"}
           </Text>
         </View>
       </View>

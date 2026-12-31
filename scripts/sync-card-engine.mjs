@@ -8,6 +8,27 @@ const modules = ['Waves', 'BugArmor', 'JellyVisuals', 'Enemy', 'Lord',
   'EnemyManager', 'Rift', 'ParticleSystem', 'WeaponSystem', 'RadarSystem']
 const types = new Set()
 
+// 只在兴趣卡产物中接入独立刷怪规则。源模块结构变化时中止同步，避免悄悄恢复 H5 规则。
+function adaptCardSpawns(sourceText) {
+  const changes = [
+    // 兴趣卡无尽模式开局已回正，首帧在准星前生成眼怪，沿用正常刷怪间隔。
+    [/this\.spawnTimer = 0\.5;/, 'this.spawnTimer = 0;'],
+    [/this\.wave\?\.id === 'intro' && this\.spawnedTotal === 0/, 'this.spawnedTotal === 0'],
+    // 首只眼怪停留 1.5 秒，不影响后续随机刷怪。
+    [/(new Enemy\(type, pos, speedMult, false, elite \? 'elite' : 'normal')\);/, '$1, this.spawnedTotal === 0 ? 1.5 : 0);'],
+    [/经典模式按局内秒数推进，生存模式沿用原刷怪曲线。/, '兴趣卡按无尽波次控制刷怪，怪物成长仍使用 elapsedProgress。'],
+    [/classicTime: number \| null\): EnemyUpdateEvents/, 'classicTime: number | null, cardWave: number): EnemyUpdateEvents'],
+    [/\/\/ 各画质沿用[^\n]+\n +const targetMax = [^;]+;/, 'const { interval, limit: targetMax } = cardSpawnStage(cardWave);'],
+    [/\/\/ Spawn interval tightens[\s\S]*?this\.spawnTimer = wave[^;]+;/, '// 成功生成后再随机浮动 ±15%，满场时不累积补刷次数。\n        this.spawnTimer = interval * (0.85 + Math.random() * 0.3);'],
+    [/\/\/ Horizontal azimuth:[\s\S]*?const horiz =/, 'const azimuth = cardAzimuth();\n    const elevation = cardElevation();\n    const horiz ='],
+  ]
+  for (const [pattern, replacement] of changes) {
+    if (!pattern.test(sourceText)) throw Error('请核对兴趣卡刷怪适配位置 ' + pattern)
+    sourceText = sourceText.replace(pattern, replacement)
+  }
+  return sourceText
+}
+
 // 只替换类型位置的 THREE，运行时构造器全部来自注入的画布实例。
 function scoped(name) {
   const text = source('engine/' + name)
@@ -29,6 +50,7 @@ function scoped(name) {
   visit(file)
   let body = text
   for (const [start, end, value] of edits.reverse()) body = body.slice(0, start) + value + body.slice(end)
+  if (name === 'EnemyManager') body = adaptCardSpawns(body)
   return '// ' + name + '.ts\n' + body.trim().replace(/^export /gm, '').replace(/^(.+)$/gm, '  $1')
 }
 
@@ -42,6 +64,7 @@ const aliases = [...types].sort().map(name => {
   return '  type ' + name + " = InstanceType<ScopedThreejs['" + name + "']>"
 })
 writeFileSync(target, `// 由 scripts/sync-card-engine.mjs 从 H5 源码同步，修改原模块后重新同步。
+import { cardAzimuth, cardElevation, cardSpawnStage } from './CardSpawn'
 import type { ScopedThreejs } from '@open-dy/threejs'
 declare namespace CardTypes {
 ${aliases.join('\n')}
@@ -64,5 +87,12 @@ const sections = css.split(/(?=\/\* ==================== )/)
 const mobile = sections.slice(1).filter(part => !/^\/\* =+ (Debug Panel|3-Layer)/.test(part))
 const theme = css.slice(0, css.indexOf('}') + 1).replace(':root', '.guard')
 const styles = [theme, ...mobile].join('\n').replace(/(\d)px/g, '$1PX')
+// Taro 使用 View 渲染按钮和波前，按状态类映射 H5 原生按钮与标签选择器。
+const cardStyles = styles
+  .replaceAll('.pulse-button:enabled', '.pulse-button.ready')
+  .replaceAll('.pulse-button:disabled', '.pulse-button.charging')
+  .replaceAll('.pulse-button strong', '.pulse-button .pulse-label')
+  .replaceAll('.pulse-button.charging strong', '.pulse-button.charging .pulse-label')
+  .replaceAll('.pulse-wave i', '.pulse-wave .pulse-ring')
 writeFileSync(new URL('../platforms/douyin-card/src/pages/index/guard.css', import.meta.url),
-  '/* 由 sync-card-engine.mjs 同步 H5 主题与战斗界面。 */\n' + styles)
+  '/* 由 sync-card-engine.mjs 同步 H5 主题与战斗界面。 */\n' + cardStyles)

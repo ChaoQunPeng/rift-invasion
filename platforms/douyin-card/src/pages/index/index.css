@@ -14,6 +14,31 @@
 .guard .home-screen, .guard .hud-root, .guard .modal-backdrop { z-index: 20; }
 .guard .modal-backdrop { padding-bottom: calc(18PX + var(--safe-bottom)); }
 .guard .modal-card { max-height: 100%; overflow-y: auto; background-color: rgba(17,25,52,.9); }
+/* 自动开局独立使用紧凑面板，避免继承首页安全提示的通栏布局。 */
+.guard-start-panel {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8PX;
+  width: 86%;
+  max-width: 252PX;
+  border-radius: 18PX;
+  background: rgba(17, 25, 52, .9);
+  text-align: center;
+  font-size: 13PX;
+  line-height: 1.5;
+  color: #fef08a;
+}
+/* 两行文字使用相同的内容宽度，沿提示框中线对齐。 */
+.guard-start-line {
+  width: 100%;
+  text-align: center;
+}
+.guard-start-title {
+  font-size: 16PX;
+  font-weight: 600;
+  color: #fff;
+}
 /* 首页标题和操作共用纵向流，避免宿主忽略 H5 的计算外边距后按钮置顶。 */
 .guard .home-screen { padding: 0; overflow: hidden; }
 .guard-scroll {
@@ -41,11 +66,11 @@
   max-width: 400PX;
   flex-shrink: 0;
 }
-/* 标题与菜单共享屏幕中线，余高按 3:5:4 分配，内容超高时由外层滚动。 */
+/* 挑战记录与按钮固定间距，余高按 1:3 分配到上下两端，保持标题位置。 */
 .guard-space { width: 100%; flex-shrink: 0; }
 .guard-before { flex-grow: 3; height: 4vh; }
-.guard-between { flex-grow: 5; height: 6vh; }
-.guard-after { flex-grow: 4; height: 4vh; }
+.guard-between { height: 40PX; }
+.guard-after { flex-grow: 9; height: 4vh; }
 .guard-heading { gap: 1vh; }
 .guard-menu { gap: 3vh; }
 .guard-buttons { width: 88%; max-width: 320PX; gap: 1.6vh; }
@@ -56,7 +81,7 @@
   width: 100%;
   padding: 0;
 }
-.guard-buttons .btn-primary { font-size: 19PX; letter-spacing: 2PX; }
+.guard-buttons .btn-primary { font-size: 21PX; letter-spacing: 2PX; }
 .guard-menu .safety-notice {
   width: 100%;
   max-width: 340PX;
@@ -65,10 +90,42 @@
   border-radius: 16PX;
 }
 .guard .icon-btn { font-size: 11PX; font-weight: 600; }
-.guard .pulse-button { text-align: center; left: 0; }
-.guard .pulse-button.charging { background: var(--glass); color: var(--white); box-shadow: var(--glass-shine); }
+/* 雷达与生命面板左对齐，间距不受连杀信息影响。 */
+.guard .hud-top-left {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10PX;
+}
+
+/* 在原有安全区间距上抬高 30PX，两侧操作与屏幕中央的射击键垂直居中。 */
+.guard .hud-bottom {
+  bottom: calc(44PX + var(--safe-bottom));
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+}
+.guard .pulse-button { position: relative; left: auto; bottom: auto; text-align: center; }
+.guard .fire-control-center { position: static; transform: none; }
+.guard .weapon-dock { justify-self: end; }
+/* 卡端不依赖内联 SVG，用内圆遮出进度环并保留闪电轮廓。 */
+.guard .pulse-meter, .guard .pulse-core {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+}
+.guard .pulse-meter { height: 34PX; flex-shrink: 0; }
+.guard .pulse-core { width: 28PX; height: 28PX; background: #092339; }
+.guard .ready .pulse-core { background: #ffdc52; }
+.guard .pulse-bolt {
+  width: 17PX;
+  height: 22PX;
+  background: currentColor;
+  clip-path: polygon(67% 0, 0 58%, 44% 58%, 33% 100%, 100% 38%, 56% 38%);
+}
 .meter { height: 3PX; margin-top: 3PX; border-radius: 8PX; background: currentColor; }
-.charging .meter { background: linear-gradient(90deg,var(--cyan),var(--violet-soft)); }
+
 .drag-tip {
   position: absolute;
   width: 100%;
@@ -100,3 +157,57 @@
 
   .guard .modal-card { padding: 16PX; }
 }
+
+/* 致命受击只震动画面层，HUD 原地淡出。 */
+.fatal-impact { animation: fatal-shake 240ms ease-out; }
+@keyframes fatal-shake {
+  20% { transform: translate(5PX, -4PX) scale(1.04); }
+  50% { transform: translate(-4PX, 3PX) scale(1.03); }
+  75% { transform: translate(2PX, 0) scale(1.02); }
+}
+.last-hit { animation: breach-out 460ms 280ms forwards; }
+.breach-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  background: radial-gradient(ellipse, rgba(6,9,20,.48), rgba(4,5,14,.96));
+  animation: breach-in 850ms both;
+}
+/* 波形压缩成一条能量线，与标题一起在第 2.8 秒淡出。 */
+.energy-strip {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5PX;
+  height: 52PX;
+  animation: breach-in 160ms 500ms both, breach-out 300ms 2800ms forwards;
+}
+.energy-bar {
+  width: 6PX;
+  border-radius: 3PX;
+  background: #ff947d;
+  box-shadow: 0 0 9PX #ff523f;
+  animation: energy-drain 600ms 600ms ease-out forwards;
+}
+@keyframes energy-drain {
+  35% { transform: scaleY(.45); }
+  55% { transform: scaleY(.7); }
+  to { transform: scaleY(.08); }
+}
+.breach-title {
+  text-align: center;
+  font-size: 25PX;
+  font-weight: 700;
+  letter-spacing: 4PX;
+  color: #fff;
+  animation: breach-in 160ms 1200ms both, breach-out 300ms 2800ms forwards;
+}
+.breach-caption { margin-top: 8PX; font-size: 10PX; color: #ffabb3; letter-spacing: 3PX; }
+.guard .result-enter { background: rgba(6,9,20,.76); }
+.result-enter .result-card { animation: breach-in 400ms both; }
+@keyframes breach-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes breach-out { from { opacity: 1; } to { opacity: 0; } }

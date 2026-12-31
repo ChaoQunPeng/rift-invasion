@@ -358,11 +358,32 @@ body,
 }
 
 .home-actions .btn-primary {
+  /* 图标与文案作为整体居中，切换状态时由同一行文字撑起按钮高度。 */
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  white-space: nowrap;
   width: min(72%, 256px);
   margin-inline: auto;
   padding: 15px 24px;
   font-size: 19px;
   letter-spacing: 2.5px;
+}
+
+/* 仅在等待开局时展示，图标高度小于文字行高。 */
+.home-actions .start-spinner {
+  box-sizing: border-box;
+  flex: 0 0 16px;
+  height: 16px;
+  border: 2px solid rgba(255, 255, 255, 0.4);
+  border-top-color: currentColor;
+  border-radius: 50%;
+  animation: start-spin 0.8s linear infinite;
+}
+
+@keyframes start-spin {
+  to { transform: rotate(360deg); }
 }
 
 .btn-primary,
@@ -1752,8 +1773,7 @@ body,
   font-weight: 800;
   font-variant-numeric: tabular-nums;
 }
-.combo-meter i,
-.pulse-button i {
+.combo-meter i {
   display: block;
   height: 3.5px;
   margin-top: 3px;
@@ -1765,59 +1785,170 @@ body,
   position: absolute;
   bottom: 106px;
   width: 96px;
-  padding: 8px 8px;
-  min-height: 44px;
+  padding: 5px 4px;
+  min-height: 48px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
   pointer-events: auto;
-  color: #0c1028;
-  font-size: 12px;
-  font-weight: 800;
-  background: linear-gradient(135deg, var(--cyan-bright), var(--magenta));
-  border: 1px solid rgba(255, 255, 255, 0.5);
   border-radius: 999px;
-  box-shadow: var(--glass-shine), 0 0 20px rgba(232, 121, 249, 0.52);
-  cursor: pointer;
-}
-.pulse-button span {
-  margin-left: 5px;
-  font-size: 11px;
-}
-.pulse-button:disabled {
-  background: var(--glass);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
-  color: #e0f2fe;
-  border-color: var(--glass-border);
-  box-shadow: var(--glass-shine);
+  border: 1px solid #56edff99;
+  background: linear-gradient(110deg, #08354dee, #091327e6);
+  box-shadow: var(--glass-shine), 0 2px 8px #00112466;
+  color: #62f4ff;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.3;
+  letter-spacing: 0;
+  white-space: nowrap;
+  opacity: 1;
   cursor: default;
 }
-.pulse-button:disabled i {
-  background: linear-gradient(90deg, var(--cyan), var(--violet-soft));
+.pulse-button strong {
+  display: block;
+  font-size: 12px;
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
 }
+.pulse-button:disabled strong {
+  color: white;
+  font-size: 15px;
+}
+.pulse-meter {
+  width: 34px;
+  fill: currentColor;
+}
+.pulse-meter circle {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.6;
+  transition: stroke-dashoffset 180ms ease-out;
+}
+.pulse-button:disabled .pulse-meter {
+  filter: drop-shadow(0 0 3px #00deff88);
+}
+/* 满能量后用金色和扩散光圈提示可点击，释放后立即停止。 */
+.pulse-button:enabled {
+  color: #351a03;
+  background: linear-gradient(155deg, #fff7b1, #ffda42 48%, #ff9e18);
+  border-color: #fff9c9;
+  box-shadow: inset 0 -3px 0 #b65b0044, 0 0 14px #ffb321b3;
+  cursor: pointer;
+}
+.pulse-button:enabled:active {
+  transform: scale(.94);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .pulse-gain {
+    transform-origin: center;
+    animation: pulse-gain 320ms ease-out;
+  }
+  /* 刚充满时整颗按钮闪亮一次，之后只保留轻微呼吸。 */
+  .pulse-button:enabled {
+    animation: pulse-flash 420ms ease-out, pulse-ready 1.6s ease-in-out infinite;
+  }
+  .pulse-button:enabled:active {
+    animation-play-state: paused;
+    scale: .94;
+    transform: none;
+  }
+  .pulse-button:enabled::after {
+    content: '';
+    position: absolute;
+    inset: -2px;
+    border: 2px solid #ffe674;
+    border-radius: inherit;
+    pointer-events: none;
+    animation: pulse-halo 1.6s ease-out infinite;
+  }
+}
+@keyframes pulse-gain {
+  25% { fill: white; filter: drop-shadow(0 0 4px white); transform: scale(1.22); }
+}
+@keyframes pulse-flash {
+  25% { filter: brightness(1.5); }
+}
+@keyframes pulse-ready {
+  50% { transform: scale(1.045); }
+}
+@keyframes pulse-halo {
+  from { opacity: 1; }
+  75%, to { opacity: 0; transform: scale(1.16, 1.32); }
+}
+/* 五次左右回弹逐步收力，放大取景层留出位移空间，不改变相机朝向。 */
+.pulse-impact {
+  animation: pulse-impact 500ms ease-in-out;
+}
+@keyframes pulse-impact {
+  0%, 100% { transform: translate3d(0, 0, 0) scale(1); }
+  6%  { transform: translate3d(-2%, 1.2%, 0) scale(1.05); }
+  14% { transform: translate3d(1.9%, -1.1%, 0) scale(1.05); }
+  22% { transform: translate3d(-1.6%, -.8%, 0) scale(1.045); }
+  30% { transform: translate3d(1.4%, .9%, 0) scale(1.04); }
+  39% { transform: translate3d(-1.1%, .6%, 0) scale(1.035); }
+  48% { transform: translate3d(.9%, -.6%, 0) scale(1.03); }
+  57% { transform: translate3d(-.75%, -.4%, 0) scale(1.025); }
+  66% { transform: translate3d(.6%, .35%, 0) scale(1.02); }
+  76% { transform: translate3d(-.4%, .25%, 0) scale(1.015); }
+  87% { transform: translate3d(.25%, -.15%, 0) scale(1.01); }
+}
+/* 中心闪光与边缘余辉覆盖整个视口，不拦截连续射击。 */
 .pulse-wave {
   position: absolute;
   inset: 0;
   overflow: hidden;
+  pointer-events: none;
+  background: radial-gradient(ellipse at center, transparent 45%, #28e3ff88 76%, #ad59fffa);
+  animation: pulse-afterglow 1s both;
 }
-.pulse-wave::before {
+.pulse-wave::before,
+.pulse-wave::after {
   content: '';
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(circle, white 6%, #bcffffdd 30%, #38d8ff55 82%);
+  animation: pulse-burst 340ms ease-out both;
+}
+.pulse-wave::after {
+  background: repeating-conic-gradient(transparent 0deg 8deg, #dbffff88 8.4deg, transparent 9deg 13deg);
+  animation-duration: 560ms;
+}
+/* 半径超过屏幕半对角线，波峰抵达四角后再完全淡出。 */
+.pulse-wave i {
   position: absolute;
   top: 50%;
   left: 50%;
-  width: 140vmax;
-  height: 140vmax;
-  border-radius: 50%;
-  background: radial-gradient(closest-side, transparent 58%, rgba(34, 211, 238, 0.34) 86%, rgba(232, 121, 249, 0.72) 96%, transparent);
-  animation: pulse-expand 480ms ease-out both;
+  width: 150vmax;
+  height: 150vmax;
+  color: #38eaff;
+  background: radial-gradient(closest-side, transparent 67%, currentColor 88%, white 92%, white 95%, transparent 100%);
+  animation: pulse-expand 680ms cubic-bezier(.16,.58,.42,1) both;
+}
+.pulse-wave i:nth-child(2) {
+  color: #bd79ff;
+  animation-delay: 130ms;
+}
+.pulse-wave i:nth-child(3) {
+  color: #82fffa;
+  animation-delay: 260ms;
 }
 @keyframes pulse-expand {
-  from {
-    transform: translate(-50%, -50%) scale(0.03);
-    opacity: 1;
-  }
-  to {
-    transform: translate(-50%, -50%) scale(1.04);
-    opacity: 0;
-  }
+  from { transform: translate(-50%, -50%) scale(.025); opacity: .95; }
+  60% { opacity: .88; }
+  to { transform: translate(-50%, -50%) scale(1.1); opacity: 0; }
+}
+@keyframes pulse-burst {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+@keyframes pulse-afterglow {
+  0%, 40% { opacity: 1; }
+  100% { opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pulse-impact { animation: none; }
+  .pulse-wave i, .pulse-wave::before, .pulse-wave::after { display: none; }
 }
 
 .rating-summary {
@@ -1927,4 +2058,88 @@ body,
   font-size: 11px;
   line-height: 1.45;
   color: var(--text-soft);
+}
+
+/* 阵亡时仅处理摄像头与战场，保留心电线和结算文字的颜色。 */
+.death-scene .camera-layer,
+.death-scene .three-layer {
+  animation: death-desaturate 600ms ease-out forwards;
+}
+
+.death-scene .hud-root {
+  animation: death-fade 500ms 300ms forwards;
+}
+
+.death-scene .hud-root * {
+  pointer-events: none;
+}
+
+.death-overlay {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  pointer-events: auto;
+  background: radial-gradient(ellipse, transparent 5%, rgba(3, 5, 14, .94) 85%);
+  animation: death-in 1.2s both;
+}
+
+.death-signal {
+  width: min(72vw, 320px);
+  color: #ff6977;
+  text-align: center;
+  text-shadow: 0 2px 12px #000;
+  animation: death-fade 300ms 1.75s forwards;
+}
+
+.death-signal svg {
+  display: block;
+  width: 100%;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linejoin: round;
+  filter: drop-shadow(0 0 5px #ff324c);
+  animation: death-trace 1.1s 450ms linear both;
+}
+
+.death-signal div {
+  margin-top: 12px;
+  color: #fff;
+  font-size: clamp(20px, 6vw, 28px);
+  font-weight: 700;
+  letter-spacing: .2em;
+  animation: death-in 180ms 1.2s both;
+}
+
+.death-signal small {
+  display: block;
+  margin-top: 8px;
+  font: 11px monospace;
+  letter-spacing: .24em;
+  color: #ffabb3;
+}
+
+/* 仅在生命耗尽时过渡，超时失败仍直接展示结果。 */
+.death-scene .modal-backdrop {
+  animation: death-in 400ms ease-out both;
+}
+
+@keyframes death-desaturate {
+  from { filter: grayscale(0) brightness(1); }
+  to { filter: grayscale(1) brightness(.48); }
+}
+
+@keyframes death-trace {
+  from { clip-path: inset(0 100% 0 0); }
+  to { clip-path: inset(0); }
+}
+
+@keyframes death-fade {
+  to { opacity: 0; }
+}
+
+@keyframes death-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
 }

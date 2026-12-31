@@ -49,7 +49,7 @@ export function trackMotion(model: Model, report: (s: string) => void, fail: (s:
   }
 }
 
-// Camera 初始化完成后再订阅像素，只有真实收到帧才更新画面状态。
+// 仅合成模式订阅相机帧并向 WebGL 上传纹理。
 export function trackFrames(model: Model, report: (s: string) => void, fail: (s: string) => void) {
   let active = true
   let received = false

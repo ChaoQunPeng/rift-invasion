@@ -8,7 +8,6 @@ type Controls = ReturnType<typeof useCardPlatform>
 
 const panel = inset('8px', '2.5vw')
 const timer = inset('7px', '3vw')
-const pulse = { ...inset('8px', '8px'), display: 'flex', flexDirection: 'column' as const, justifyContent: 'center', gap: '5px' }
 const weapon = inset('9px', '2vw')
 
 // 生存时间按整秒显示，保留结算用的原始小数。
@@ -22,16 +21,28 @@ export function BattleHud({ game, top }: { game: Controls; top: number }) {
   const lowAmmo = !h.reload && h.ammo <= MAGAZINE_SIZE * 0.2
   const reload = Math.round(h.progress * 100) + '%'
   const ready = h.charge === PULSE_COST
-  return <View className="hud-root">
-    <View className={'damage-vignette' + (h.hurt ? ' active' : '')} />
-    {h.pulse > 0 && <View key={'pulse' + h.pulse} className="pulse-wave" />}
+  return <View className={h.phase === 'dying' ? 'hud-root last-hit' : 'hud-root'}>
+    <View className={'damage-vignette' + (h.hurt || h.phase === 'dying' ? ' active' : '')} />
+    {h.pulse > 0 && <View key={'pulse' + h.pulse} className="pulse-wave">
+      {/* 每次释放重新挂载三道波前，按主题样式依次扩散。 */}
+      <View className="pulse-ring" /><View className="pulse-ring" /><View className="pulse-ring" />
+    </View>}
     <View className="hud-top" style={{ top: top + 12 + 'px' }}>
-      <View style={panel} className={'hud-panel health-panel' + (h.health <= 30 ? ' danger' : '')}>
-        <View className="hud-label">生命 HP</View>
-        <View className="health-value" style={{ marginBottom: '5px' }}>{Math.ceil(h.health)}</View>
-        <View className="bar-track"><View className="bar-fill health-fill" style={{ width: h.health * 100 / MAX_HEALTH + '%' }} /></View>
-        {h.combo > 0 && <View className="combo-meter" style={{ marginTop: '5px' }}>{h.combo} 连杀 · ×{h.multiplier}
-          <View className="meter" style={{ width: h.comboRatio * 100 + '%' }} /></View>}
+      {/* 连杀信息展开时，雷达随生命面板向下移动。 */}
+      <View className="hud-top-left">
+        <View style={panel} className={'hud-panel health-panel' + (h.health <= 30 ? ' danger' : '')}>
+          <View className="hud-label">生命 HP</View>
+          <View className="health-value" style={{ marginBottom: '5px' }}>{Math.ceil(h.health)}</View>
+          <View className="bar-track"><View className="bar-fill health-fill" style={{ width: h.health * 100 / MAX_HEALTH + '%' }} /></View>
+          {h.combo > 0 && <View className="combo-meter" style={{ marginTop: '5px' }}>{h.combo} 连杀 · ×{h.multiplier}
+            <View className="meter" style={{ width: h.comboRatio * 100 + '%' }} /></View>}
+        </View>
+        <View className="radar-box">
+          <View className="radar-fov-cone" /><View className="radar-ring r1" /><View className="radar-ring r2" />
+          <View className="radar-cross-h" /><View className="radar-cross-v" /><View className="radar-player" />
+          {h.blips.map(b => <View key={b.id} className={'radar-blip type-' + b.type + (b.urgent ? ' urgent' : '')}
+            style={{ left: 50 + b.x * 46 + '%', top: 50 + b.y * 46 + '%' }} />)}
+        </View>
       </View>
       <View className="hud-timer" style={timer}>
         <View className="timer-label">第 {h.wave} 波</View>
@@ -43,7 +54,7 @@ export function BattleHud({ game, top }: { game: Controls; top: number }) {
           <View className="stat-pair"><Text className="hud-label">得分</Text><Text className="stat-num">{h.score}</Text></View>
         </View>
         <View className="hud-quick-actions">
-          <View className="icon-btn" onClick={game.reset}>校准</View>
+          <View className="icon-btn" onClick={game.reset}>回正</View>
           <View className="icon-btn" onClick={game.pause}>暂停</View>
         </View>
       </View>
@@ -70,16 +81,17 @@ export function BattleHud({ game, top }: { game: Controls; top: number }) {
       {h.reload && <View className="crosshair-reload-label">换弹 {reload}</View>}
     </View>
     <View className="hud-bottom">
-      <View className={'pulse-button' + (ready ? '' : ' charging')} style={pulse} onClick={game.pulse}>
-        <Text>脉冲 {ready ? '释放' : h.charge + ' / ' + PULSE_COST}</Text>
-        <View className="meter" style={{ width: 100 * h.charge / PULSE_COST + '%' }} />
-      </View>
-      <View className="radar-box">
-        <View className="radar-fov-cone" /><View className="radar-ring r1" /><View className="radar-ring r2" />
-        <View className="radar-cross-h" /><View className="radar-cross-v" /><View className="radar-player" />
-        {h.blips.map(b => <View key={b.id} className={'radar-blip type-' + b.type + (b.urgent ? ' urgent' : '')}
-          style={{ left: 50 + b.x * 46 + '%', top: 50 + b.y * 46 + '%' }} />)}
-        <View className="radar-tag">360° RADAR</View>
+      {/* 卡端用渐变圆环呈现真实充能进度，满能量才允许释放。 */}
+      <View className={'pulse-button ' + (ready ? 'ready' : 'charging')} onClick={ready ? game.pulse : undefined}>
+        <View className="pulse-meter" style={{ background: 'conic-gradient(currentColor ' + (360 * h.charge / PULSE_COST) + 'deg, rgba(115,220,255,.22) 0deg)' }}>
+          <View className="pulse-core">
+            <View key={h.charge} className={'pulse-bolt' + (h.charge ? ' pulse-gain' : '')} />
+          </View>
+        </View>
+        <View>
+          <View>{ready ? '脉冲就绪' : '脉冲充能'}</View>
+          <View className="pulse-label">{ready ? '点击释放' : h.charge + '/' + PULSE_COST}</View>
+        </View>
       </View>
       <View className="fire-control-center">
         <View className="fire-btn" onTouchStart={() => game.trigger(true)}

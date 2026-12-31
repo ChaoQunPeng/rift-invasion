@@ -4,9 +4,9 @@ import { createCombat, endlessWave, MAX_HEALTH, MAGAZINE_SIZE, COMBO_SECONDS, co
   type RadarBlip, type EdgeIndicator } from './shared'
 
 // 核心只发送战斗事件，宿主负责合成和播放。
-export type SoundCue = 'shot' | 'hit' | 'crit' | 'kill' | 'reload' | 'ready' | 'hurt' | 'pulse'
+export type SoundCue = 'shot' | 'hit' | 'crit' | 'kill' | 'reload' | 'ready' | 'hurt' | 'pulse' | 'death'
 type Species = keyof typeof bestiary
-type Phase = 'home' | 'playing' | 'paused' | 'archive' | 'result'
+type Phase = 'home' | 'playing' | 'paused' | 'archive' | 'dying' | 'result'
 type Damage = { id: number; expires: number; x: number; y: number; text: string; kind: string }
 export type Profile = { aimAssist: boolean; autoFire: boolean; record: number; longest: number; discovered: Species[] }
 export const blankProfile: Profile = { aimAssist: false, autoFire: false, record: 0, longest: 0, discovered: [] }
@@ -38,6 +38,8 @@ export function createEndless(three: ScopedThreejs, scene: ThreeScene, camera: T
   let state: Hud = { ...initialHud, profile, aimAssist: profile.aimAssist, autoFire: profile.autoFire }
   let previousPhase: Phase = 'home'
   let elapsed = 0, hurt = 0, hit = 0, comboTime = 0, hudTime = 0, damageId = 0
+  // 单独计时，阵亡后不再增加生存时长。
+  let deathTime = 0
   let pendingShot = false
   let pressed = false
 
@@ -63,6 +65,7 @@ export function createEndless(three: ScopedThreejs, scene: ThreeScene, camera: T
   function enter(phase: Phase) {
     release()
     state.phase = phase
+    state.pulse = 0
     state.damage = []
     hit = hurt = 0
     sync()
@@ -77,6 +80,7 @@ export function createEndless(three: ScopedThreejs, scene: ThreeScene, camera: T
     weapon.reset(profile.discovered.includes('lord') ? 0xc084fc : profile.discovered.length ? 0xfbbf24 : 0x1e1b4b)
     flash.intensity = 0
     elapsed = comboTime = 0
+    // 战斗与原生取景并行启动，首只眼怪由刷怪系统直接展示。
     enter('playing')
   }
 
@@ -120,16 +124,32 @@ export function createEndless(three: ScopedThreejs, scene: ThreeScene, camera: T
 
   // 先结算受伤，再处理武器。死亡帧不再触发自动开火。
   function update(dt: number) {
+    // 保留致命一击的场景，只慢放模型和粒子，停止刷怪、射击和计分。
+    if (state.phase === 'dying') {
+      deathTime += dt
+      if (deathTime <= 0.8) {
+        const slowDt = dt * 0.25
+        for (const enemy of enemies.getEnemies()) enemy.animateAfterDefeat(slowDt)
+        particles.update(slowDt)
+        particles.updateRifts(slowDt)
+      }
+      if (deathTime >= 3.1) enter('result')
+      return
+    }
     if (state.phase !== 'playing') return
     flash.intensity = Math.max(0, flash.intensity - dt * 32)
     elapsed += dt
+    // 只在余辉结束时清除标记，避免恢复游戏时重播震动。
+    if (state.pulse && elapsed >= state.pulse) state.pulse = 0
     hudTime += dt
     hurt = Math.max(0, hurt - dt)
     hit = Math.max(0, hit - dt)
     comboTime = Math.max(0, comboTime - dt)
     if (!comboTime) state.combo = 0
     // 抖音版只按时间递增波次，跨波时不暂停，也不发放强化。
-    const events = enemies.update(dt, Math.min(1, (endlessWave(elapsed) - 1) / 8), null)
+    // 兴趣卡单独按波次控制刷怪，沿用原有的速度与怪物种类成长曲线。
+    const wave = endlessWave(elapsed)
+    const events = enemies.update(dt, Math.min(1, (wave - 1) / 8), null, wave)
     for (const spawn of events.spawns) particles.spawnRift(spawn.position, spawn.giant)
     if (events.attacks.length) sound('hurt')
     for (const attack of events.attacks) {
@@ -142,7 +162,11 @@ export function createEndless(three: ScopedThreejs, scene: ThreeScene, camera: T
       state.profile = { ...state.profile, record: Math.max(state.profile.record, state.score),
         longest: Math.max(state.profile.longest, elapsed) }
       save(state.profile)
-      return enter('result')
+      // 先保存最终成绩，再进入不可操作的防线失守过场。
+      deathTime = 0
+      flash.intensity = 0
+      sound('death')
+      return enter('dying')
     }
     scene.updateMatrixWorld()
     const held = pendingShot
@@ -171,6 +195,8 @@ export function createEndless(three: ScopedThreejs, scene: ThreeScene, camera: T
     update, release, restart,
     // 后台恢复保持暂停，不改变结算状态。
     suspend() {
+      // 后台会停帧，阵亡途中切走直接保留结算，避免返回时卡住。
+      if (state.phase === 'dying') return enter('result')
       // 在战局图鉴中切后台，关闭图鉴后仍应先回暂停页。
       if (state.phase === 'archive' && previousPhase === 'playing') previousPhase = 'paused'
       if (state.phase === 'playing') enter('paused')
@@ -194,7 +220,7 @@ export function createEndless(three: ScopedThreejs, scene: ThreeScene, camera: T
       if (state.phase !== 'playing' || state.charge < PULSE_COST) return
       state.charge = 0
       sound('pulse')
-      state.pulse++
+      state.pulse = elapsed + 1
       resolve(weapon.pulse(enemies.getEnemies()), true)
       sync()
     },

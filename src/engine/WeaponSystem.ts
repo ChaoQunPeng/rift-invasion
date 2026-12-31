@@ -29,8 +29,6 @@ export interface WeaponLayout {
   y: number;
   z: number;
   scale: number;
-  pitch: number;
-  yaw: number;
 }
 
 /**
@@ -51,8 +49,6 @@ export function computeWeaponLayout(aspect: number, fovDeg: number, out: WeaponL
   out.y = THREE.MathUtils.lerp(-0.27, -0.178, t);
   out.z = z;
   out.scale = THREE.MathUtils.lerp(1, 0.72, t);
-  out.pitch = THREE.MathUtils.lerp(0, 0.06, t);
-  out.yaw = THREE.MathUtils.lerp(0, 0.21, t);
   return out;
 }
 
@@ -90,7 +86,7 @@ export class WeaponSystem {
   private recoilOffset = 0;
   private flashTimer = 0;
   private idleTime = 0;
-  private readonly layout: WeaponLayout = { x: 0.24, y: -0.27, z: -0.52, scale: 1, pitch: 0, yaw: 0 };
+  private readonly layout: WeaponLayout = { x: 0.24, y: -0.27, z: -0.52, scale: 1 };
   private lastAspect = -1;
   private lastFov = -1;
 
@@ -343,19 +339,25 @@ export class WeaponSystem {
     });
   }
 
+  /** 让枪管轴线投影穿过准星，视觉姿态不参与命中射线计算。 */
   private applyWeaponPose(swayX: number, swayY: number, reloadTilt: number): void {
-    const { x, y, z, scale, pitch, yaw } = this.layout;
-    this.weaponGroup.position.set(
-      x + swayX * scale,
-      y + swayY * scale - reloadTilt * 0.12 * scale,
-      z + this.recoilOffset * scale
-    );
-    this.weaponGroup.rotation.set(
-      pitch + this.recoilOffset * 1.4 - reloadTilt * 0.8,
-      yaw,
-      reloadTilt * 0.35
-    );
-    this.weaponGroup.scale.setScalar(scale);
+    const { x, y, z, scale } = this.layout;
+    const group = this.weaponGroup;
+    const axisHeight = this.muzzleAnchor.position.y * scale;
+    const axisX = x + swayX * scale;
+    const axisY = y + swayY * scale + axisHeight;
+
+    // 以相机前方 2.6 个单位为视觉汇聚点，保持右下角持枪透视，避免随目标距离跳动。
+    const depth = 2.6 + z;
+    const yaw = Math.atan2(axisX, depth);
+    const pitch = Math.atan2(-axisY, Math.hypot(axisX, depth));
+    group.rotation.set(pitch - reloadTilt * 0.8, yaw, reloadTilt * 0.35, 'YXZ');
+    group.scale.setScalar(scale);
+
+    // 枪管中心略高于模型原点。绕枪管中心摆动，并沿局部 Z 轴后坐，避免开火时枪口上挑。
+    group.position.set(axisX, axisY - reloadTilt * 0.12 * scale, z);
+    group.translateY(-axisHeight);
+    group.translateZ(this.recoilOffset * scale);
   }
 
   /** 找到与准星角距最小的目标边缘，只向内修正少许，保持摄像头朝向不变。 */
@@ -462,30 +464,37 @@ export class WeaponSystem {
     return { muzzlePos, impacts };
   }
 
-  /** 脉冲覆盖当前画面内的目标中心，排除背后、出场中及尚未解锁的领主主体。 */
+  /** 出生秒杀优先于精英减伤，盾灵破盾后承受原有的 80 点本体伤害。 */
+  private pulseDamage(enemy: Enemy): number {
+    if (enemy.state === 'spawning') return enemy.health;
+    if (enemy.role === 'lord') return enemy.maxHealth * 0.3;
+    if (enemy.role === 'elite') return enemy.maxHealth * 0.5;
+    if (enemy.role === 'core' || enemy.shield > 0) return 80;
+    return enemy.health;
+  }
+
+  /** 360° 脉冲命中所有可攻击目标，镜头视野只影响伤害数字的显示。 */
   public pulse(enemies: readonly Enemy[]): Impact[] {
     this.camera.updateMatrixWorld(true);
     const impacts: Impact[] = [];
     for (const enemy of enemies) {
-      if (!enemy.targetable) continue;
+      if (!enemy.pulseTargetable) continue;
       const point = enemy.root.position.clone();
-      const ndc = this.projVec.copy(point).project(this.camera);
-      if (Math.abs(ndc.x) > 1 || Math.abs(ndc.y) > 1 || Math.abs(ndc.z) > 1) continue;
-      impacts.push(this.hit(enemy, this.camera.position, point, 80));
+      impacts.push(this.hit(enemy, this.camera.position, point, this.pulseDamage(enemy), false, false, true));
     }
     return impacts;
   }
 
-  /** 所有伤害遵守护盾吸收规则，飘字使用击退前的世界坐标。 */
+  /** 仅普通武器伤害受护盾吸收上限限制，飘字使用击退前的世界坐标。 */
   private hit(
     enemy: Enemy, origin: THREE.Vector3, point: THREE.Vector3,
-    amount: number, isCrit = false, frost = false
+    amount: number, isCrit = false, frost = false, pulse = false
   ): Impact {
     const shield = enemy.shield;
-    const damage = shield > 0 ? Math.min(shield, amount) : amount;
+    const damage = !pulse && shield > 0 ? Math.min(shield, amount) : amount;
     // 主弹和穿透沿实际射线击退，分裂弹及脉冲沿玩家到目标的方向推开。
     const direction = this.targetWorld.copy(point).normalize();
-    const isKill = enemy.takeDamage(damage, direction);
+    const isKill = enemy.takeDamage(damage, direction, pulse);
     if (frost && !isKill) enemy.frozenFor = 0.6;
     const screen = this.projVec.copy(point).project(this.camera);
     return {

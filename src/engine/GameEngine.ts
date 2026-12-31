@@ -39,6 +39,8 @@ export class GameEngine {
   private isDisposed = false;
 
   // Match runtime state (synced to Zustand only on changes / throttled)
+  // 过场用时不计入生存时间。
+  private deathElapsed = 0;
   private health = MAX_HEALTH;
   private timeRemaining = GAME_DURATION;
   private comboRemaining = 0;
@@ -332,6 +334,29 @@ export class GameEngine {
     const store = useGameStore.getState();
     const phase = store.phase;
 
+    // 脉冲只驱动画面层，离开战斗或余辉结束即清除，避免下次释放无法重播。
+    if (store.pulseAt && (phase !== 'playing' || now - store.pulseAt >= 1000)) {
+      useGameStore.setState({ pulseAt: 0 });
+    }
+
+    // 阵亡后跳过战斗循环，仅保留余震、模型和粒子慢放。
+    if (phase === 'dying') {
+      this.deathElapsed += dt;
+      if (this.deathElapsed <= 0.6) {
+        const slowDt = dt * 0.25;
+        this.cameraController.update(dt);
+        for (const enemy of this.enemyManager.getEnemies()) {
+          enemy.animateAfterDefeat(slowDt);
+        }
+        this.particles.update(slowDt);
+        this.particles.updateRifts(slowDt);
+      }
+      this.sceneManager.render(this.cameraController.camera);
+      // 长鸣结束后由面板完成最后 400ms 淡入。
+      if (this.deathElapsed >= 1.8) this.finishMatch(false);
+      return;
+    }
+
     // Always update camera orientation when in game view so looking around feels responsive
     if (phase === 'playing' || phase === 'paused') {
       this.cameraController.update(dt);
@@ -411,7 +436,7 @@ export class GameEngine {
         }
         if (damage > 0) {
           this.applyPlayerDamage(damage);
-          // 本帧若已结算失败，不再执行自动射击或改写结算数据。
+          // 本帧若已进入阵亡过场，不再执行自动射击或改写结算数据。
           if (this.health <= 0) return;
         }
 
@@ -551,7 +576,7 @@ export class GameEngine {
     let killFallback = false;
     if (killed) {
       killFallback = !vibrate(24);
-      if (killFallback) store.triggerScreenShake('kill');
+      if (killFallback && !pulse) store.triggerScreenShake('kill');
     }
     if (shieldBroken) this.audio.playShieldHit(true);
     else if (shieldAbsorbed) this.audio.playShieldHit(false);
@@ -577,7 +602,11 @@ export class GameEngine {
     store.updateHudMetrics({ health: this.health });
 
     if (this.health <= 0) {
-      this.finishMatch(false);
+      // 松开扳机，保留最后一击的 HUD 与战场。
+      this.weaponSystem.setTriggerHeld(false);
+      this.deathElapsed = 0;
+      store.setPhase('dying');
+      this.audio.playVitalSignsLost();
     }
   }
 

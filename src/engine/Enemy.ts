@@ -159,7 +159,8 @@ export class Enemy {
     spawnPosition: THREE.Vector3,
     speedMultiplier = 1,
     isStaticTarget = false,
-    public readonly role: 'normal' | 'elite' | 'core' | 'lord' = 'normal'
+    public readonly role: 'normal' | 'elite' | 'core' | 'lord' = 'normal',
+    private readonly openingHold = 0
   ) {
     this.id = `enemy-${enemySeq++}`;
     this.type = type;
@@ -244,6 +245,12 @@ export class Enemy {
     });
 
     this.root.scale.setScalar(0.01);
+    // 引导怪直接以可命中的正常尺寸登场，普通怪仍从裂隙弹出。
+    if (openingHold > 0) {
+      this.state = 'approaching';
+      this.root.scale.setScalar(this.modelScale);
+      this.root.lookAt(0, 0, 0);
+    }
   }
 
   public isAlive(): boolean {
@@ -274,9 +281,19 @@ export class Enemy {
     return this.type === 'bug' ? 6 : this.config.attackRange;
   }
 
+  /** 脉冲可提前消灭出生中的小怪，领主与核心仍遵守阶段保护。 */
+  get pulseTargetable(): boolean {
+    return this.targetable || (this.state === 'spawning' && (this.role === 'normal' || this.role === 'elite'));
+  }
+
   /** 分别结算护盾和本体伤害，并触发 Q 弹弹簧挤压与 ~85ms 瞬时闪白。 */
-  public takeDamage(amount: number, hitDirection: THREE.Vector3): boolean {
-    if (!this.targetable) return false;
+  public takeDamage(amount: number, hitDirection: THREE.Vector3, pulse = false): boolean {
+    if (!(pulse ? this.pulseTargetable : this.targetable)) return false;
+    // 脉冲一次命中同时击碎护盾并伤害本体，普通子弹仍由护盾独立吸收。
+    if (pulse && this.shield > 0) {
+      this.shield = 0;
+      this.syncShieldPlates();
+    }
     // 护盾和本体共用短促闪白与 Q 弹反馈，护盾承伤时不击退怪物。
     this.hitFlashTimer = 0.085;
     this.setHitFlash(true);
@@ -417,7 +434,8 @@ export class Enemy {
     // 面向世界原点处的玩家摄像头
     this.root.lookAt(0, 0, 0);
 
-    if (!this.isStaticTarget) {
+    // 停留只限制主动移动和攻击，保留眨眼、受击和击杀反馈。
+    if (!this.isStaticTarget && this.age >= this.openingHold) {
       const dist = this.root.position.length();
 
       if (dist > this.attackDistance && !(this.type === 'bug' && this.state === 'attacking')) {
@@ -875,6 +893,12 @@ export class Enemy {
       const s = this.role === 'lord' && i > 0 ? 0.72 : baseScale;
       this.eyes[i].scale.set(s * wide, s * wide * blinkScaleY, s);
     }
+  }
+
+  /** 阵亡慢放只推进模型动作，不触发攻击。 */
+  public animateAfterDefeat(dt: number): void {
+    this.age += dt;
+    this.animateModel(dt);
   }
 
   private animateModel(dt: number): void {

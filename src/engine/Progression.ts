@@ -28,7 +28,8 @@ export function offerUpgrades(levels: Levels, fixed: boolean): Upgrade[] {
   return choices;
 }
 
-export const PULSE_COST = 5;
+/** 每次释放脉冲所需的击杀数，脉冲自身造成的击杀不计入充能。 */
+export const PULSE_COST = 10;
 export const COMBO_SECONDS = 4;
 
 /** 第一只按原分值计算，从第二只开始每次增加 0.25 倍，五连杀封顶。 */

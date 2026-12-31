@@ -18,6 +18,9 @@ export const App: React.FC = () => {
   const showDebugPanel = useGameStore((s) => s.showDebugPanel);
   const setShowDebugPanel = useGameStore((s) => s.setShowDebugPanel);
   const controlMode = useGameStore((s) => s.controlMode);
+  // 阵亡结算沿用褪色背景，避免突然恢复彩色。
+  const deathScene = useGameStore(s => s.phase === 'dying' || (s.phase === 'defeat' && s.health === 0));
+  const pulseActive = useGameStore((s) => s.pulseAt > 0 && s.phase === 'playing');
   const screenShakeSeq = useGameStore((s) => s.screenShakeSeq);
   const screenShakeKind = useGameStore((s) => s.screenShakeKind);
   const screenShakeAt = useGameStore((s) => s.screenShakeAt);
@@ -36,7 +39,7 @@ export const App: React.FC = () => {
 
   // 无硬件震动设备降级：通过交替关键帧名对整个视口触发微震动，避免重挂载摄像头与画布。
   useEffect(() => {
-    if (phase !== 'playing' || !screenShakeSeq || !screenShakeAt) {
+    if ((phase !== 'playing' && phase !== 'dying') || !screenShakeSeq || !screenShakeAt) {
       setViewportShakeClass('');
       return;
     }
@@ -115,11 +118,11 @@ export const App: React.FC = () => {
 
   return (
     <div className="game-viewport">
-      <div className={`game-viewport-stage ${viewportShakeClass}`}>
+      <div className={`game-viewport-stage ${viewportShakeClass} ${deathScene ? 'death-scene' : ''}`}>
         {/* Layer 1 (Bottom): Real Rear Camera Video Feed */}
         <video
           ref={videoRef}
-          className={`camera-layer ${cameraActive && phase !== 'home' ? 'visible' : ''}`}
+          className={`camera-layer ${pulseActive ? 'pulse-impact' : ''} ${cameraActive && phase !== 'home' ? 'visible' : ''}`}
           playsInline
           muted
           autoPlay
@@ -128,7 +131,7 @@ export const App: React.FC = () => {
         {/* Layer 2 (Middle): Transparent Three.js 3D Overlay */}
         <div
           ref={canvasHostRef}
-          className={`three-layer ${phase === 'home' ? 'hidden' : ''}`}
+          className={`three-layer ${pulseActive ? 'pulse-impact' : ''} ${phase === 'home' ? 'hidden' : ''}`}
           onClick={handleCanvasClick}
         />
 
@@ -136,7 +139,7 @@ export const App: React.FC = () => {
         <div className="ui-layer">
         {phase === 'home' && <HomeScreen onStart={handleStart} />}
 
-        {phase === 'playing' && (
+        {(phase === 'playing' || phase === 'dying') && (
           <HUD
             onFireStart={() => engineRef.current?.setTriggerHeld(true)}
             onFireEnd={() => engineRef.current?.setTriggerHeld(false)}
@@ -153,6 +156,18 @@ export const App: React.FC = () => {
             }}
             onToggleDebug={IS_DEV ? () => setShowDebugPanel(!showDebugPanel) : undefined}
           />
+        )}
+
+        {/* 心电轨迹随两次心跳展开，归零后显示生命状态。 */}
+        {deathScene && (
+          <div className="death-overlay">
+            <div className="death-signal">
+              <svg viewBox="0 0 300 64" aria-hidden="true">
+                <path d="M0 34 H26 l6 -7 6 12 7 -33 8 51 6 -23 H108 l6 -5 6 9 7 -23 8 33 6 -14 H300" />
+              </svg>
+              <div>生命体征消失<small>VITAL SIGNS LOST</small></div>
+            </div>
+          </div>
         )}
 
         {phase === 'upgrading' && (

@@ -477,6 +477,30 @@ export class AudioManager {
     }
   }
 
+  /** 用音频时钟安排两次低频心跳和监护仪长鸣。 */
+  public playVitalSignsLost(): void {
+    if (!this.ensureReady()) return;
+    const ctx = this.ctx!;
+    const now = ctx.currentTime;
+    for (const offset of [0.6, 0.94, 1.2]) {
+      const monitor = offset === 1.2;
+      const start = now + offset;
+      const end = start + (monitor ? 0.56 : 0.2);
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.frequency.setValueAtTime(monitor ? 880 : 145, start);
+      if (!monitor) osc.frequency.exponentialRampToValueAtTime(60, end);
+      gain.gain.setValueAtTime(0, start);
+      gain.gain.linearRampToValueAtTime(monitor ? 0.075 : 0.4, start + 0.015);
+      if (monitor) gain.gain.setValueAtTime(0.075, end - 0.08);
+      gain.gain.exponentialRampToValueAtTime(0.001, end);
+      osc.connect(gain);
+      gain.connect(this.masterGain!);
+      osc.start(start);
+      osc.stop(end);
+    }
+  }
+
   public playGameEnd(victory: boolean): void {
     if (!this.ensureReady()) return;
     const ctx = this.ctx!;

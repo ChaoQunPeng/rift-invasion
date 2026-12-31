@@ -129,8 +129,9 @@ export class ParticleSystem {
   private readonly shockwaves: ActiveShockwave[] = [];
 
   // 共享几何体
-  private readonly beamOuterGeo = new THREE.CylinderGeometry(0.036, 0.068, 1, 8, 1, true);
-  private readonly beamInnerGeo = new THREE.CylinderGeometry(0.012, 0.022, 1, 6, 1, true);
+  // 收窄近端光晕和亮芯，保留枪口环轮廓，减轻透视放大的扇形效果。
+  private readonly beamOuterGeo = new THREE.CylinderGeometry(0.018, 0.026, 1, 8, 1, true);
+  private readonly beamInnerGeo = new THREE.CylinderGeometry(0.006, 0.009, 1, 6, 1, true);
   private readonly boltOrbGeo = new THREE.SphereGeometry(0.085, 8, 6);
   private readonly shockwaveGeo = new THREE.RingGeometry(0.68, 1.0, 32);
 

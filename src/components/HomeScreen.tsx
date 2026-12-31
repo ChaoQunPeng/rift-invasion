@@ -43,8 +43,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onStart }) => {
 
       <div className="home-hero">
         <div className="home-tag">AR 霓虹果冻灵体 · 3DoF 体感射击</div>
-        <h1 className="home-title">守卫果冻</h1>
-        <div className="home-subtitle">JELLY GUARD</div>
+        <h1 className="home-title">果冻来袭</h1>
+        <div className="home-subtitle">JELLY INVASION</div>
         <p className="home-record">
           无尽挑战 · 最高分 {record}
           {longest > 0 && ` · 最长 ${longest.toFixed(1)} 秒 · 第 ${endlessWave(longest)} 波`}
@@ -59,8 +59,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onStart }) => {
             disabled={starting}
             onClick={() => start('ar')}
           >
-            <span className="btn-glow" />
-            {starting ? '正在准备防线…' : '开始守护'}
+            {/* 两种状态都使用四字文案，准备期间用图标提示进度。 */}
+            {starting && <span className="start-spinner" aria-hidden="true" />}
+            <span>{starting ? '正在准备' : '立即迎战'}</span>
           </button>
 
           {IS_DEV && (

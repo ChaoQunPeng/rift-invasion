@@ -1,4 +1,5 @@
 // 由 scripts/sync-card-engine.mjs 从 H5 源码同步，修改原模块后重新同步。
+import { cardAzimuth, cardElevation, cardSpawnStage } from './CardSpawn'
 import type { ScopedThreejs } from '@open-dy/threejs'
 declare namespace CardTypes {
   type BufferGeometry = InstanceType<ScopedThreejs['BufferGeometry']>
@@ -137,7 +138,8 @@ export function offerUpgrades(levels: Levels, fixed: boolean): Upgrade[] {
   return choices;
 }
 
-export const PULSE_COST = 5;
+/** 每次释放脉冲所需的击杀数，脉冲自身造成的击杀不计入充能。 */
+export const PULSE_COST = 10;
 export const COMBO_SECONDS = 4;
 
 /** 第一只按原分值计算，从第二只开始每次增加 0.25 倍，五连杀封顶。 */
@@ -761,7 +763,8 @@ export function createCombat(THREE: ScopedThreejs) {
       spawnPosition: CardTypes.Vector3,
       speedMultiplier = 1,
       isStaticTarget = false,
-      public readonly role: 'normal' | 'elite' | 'core' | 'lord' = 'normal'
+      public readonly role: 'normal' | 'elite' | 'core' | 'lord' = 'normal',
+      private readonly openingHold = 0
     ) {
       this.id = `enemy-${enemySeq++}`;
       this.type = type;
@@ -846,6 +849,12 @@ export function createCombat(THREE: ScopedThreejs) {
       });
 
       this.root.scale.setScalar(0.01);
+      // 引导怪直接以可命中的正常尺寸登场，普通怪仍从裂隙弹出。
+      if (openingHold > 0) {
+        this.state = 'approaching';
+        this.root.scale.setScalar(this.modelScale);
+        this.root.lookAt(0, 0, 0);
+      }
     }
 
     public isAlive(): boolean {
@@ -876,9 +885,19 @@ export function createCombat(THREE: ScopedThreejs) {
       return this.type === 'bug' ? 6 : this.config.attackRange;
     }
 
+    /** 脉冲可提前消灭出生中的小怪，领主与核心仍遵守阶段保护。 */
+    get pulseTargetable(): boolean {
+      return this.targetable || (this.state === 'spawning' && (this.role === 'normal' || this.role === 'elite'));
+    }
+
     /** 分别结算护盾和本体伤害，并触发 Q 弹弹簧挤压与 ~85ms 瞬时闪白。 */
-    public takeDamage(amount: number, hitDirection: CardTypes.Vector3): boolean {
-      if (!this.targetable) return false;
+    public takeDamage(amount: number, hitDirection: CardTypes.Vector3, pulse = false): boolean {
+      if (!(pulse ? this.pulseTargetable : this.targetable)) return false;
+      // 脉冲一次命中同时击碎护盾并伤害本体，普通子弹仍由护盾独立吸收。
+      if (pulse && this.shield > 0) {
+        this.shield = 0;
+        this.syncShieldPlates();
+      }
       // 护盾和本体共用短促闪白与 Q 弹反馈，护盾承伤时不击退怪物。
       this.hitFlashTimer = 0.085;
       this.setHitFlash(true);
@@ -1019,7 +1038,8 @@ export function createCombat(THREE: ScopedThreejs) {
       // 面向世界原点处的玩家摄像头
       this.root.lookAt(0, 0, 0);
 
-      if (!this.isStaticTarget) {
+      // 停留只限制主动移动和攻击，保留眨眼、受击和击杀反馈。
+      if (!this.isStaticTarget && this.age >= this.openingHold) {
         const dist = this.root.position.length();
 
         if (dist > this.attackDistance && !(this.type === 'bug' && this.state === 'attacking')) {
@@ -1479,6 +1499,12 @@ export function createCombat(THREE: ScopedThreejs) {
       }
     }
 
+    /** 阵亡慢放只推进模型动作，不触发攻击。 */
+    public animateAfterDefeat(dt: number): void {
+      this.age += dt;
+      this.animateModel(dt);
+    }
+
     private animateModel(dt: number): void {
       this.updateEyeBlink(dt);
 
@@ -1833,7 +1859,7 @@ export function createCombat(THREE: ScopedThreejs) {
       }
       this.enemies.length = 0;
       this.enemyMap.clear();
-      this.spawnTimer = 0.5;
+      this.spawnTimer = 0;
       this.spawnedTotal = 0;
     }
 
@@ -1863,8 +1889,8 @@ export function createCombat(THREE: ScopedThreejs) {
       return positions;
     }
 
-    /** 经典模式按局内秒数推进，生存模式沿用原刷怪曲线。 */
-    public update(dt: number, elapsedProgress: number, classicTime: number | null): EnemyUpdateEvents {
+    /** 兴趣卡按无尽波次控制刷怪，怪物成长仍使用 elapsedProgress。 */
+    public update(dt: number, elapsedProgress: number, classicTime: number | null, cardWave: number): EnemyUpdateEvents {
       const events: EnemyUpdateEvents = {
         attacks: [],
         spawns: [],
@@ -1897,16 +1923,14 @@ export function createCombat(THREE: ScopedThreejs) {
       if (!this.debugTargetMode && wave?.interval !== 0) {
         this.spawnTimer -= dt;
         const alive = this.getAliveCount();
-        // 各画质沿用原始 4～12 只的难度曲线，渲染降档不影响刷怪。
-        const targetMax = Math.round(4 + elapsedProgress * 8);
+        const { interval, limit: targetMax } = cardSpawnStage(cardWave);
 
         if (this.spawnTimer <= 0 && alive < targetMax) {
           const pos = this.spawnRandomEnemy(elapsedProgress);
           events.spawns.push({ position: pos, giant: false });
 
-          // Spawn interval tightens from ~2.4s down to ~1.05s
-          const baseInterval = THREE.MathUtils.lerp(2.4, 1.05, elapsedProgress);
-          this.spawnTimer = wave?.interval ?? baseInterval * (0.8 + Math.random() * 0.4);
+          // 成功生成后再随机浮动 ±15%，满场时不累积补刷次数。
+          this.spawnTimer = interval * (0.85 + Math.random() * 0.3);
         }
       }
 
@@ -1954,7 +1978,7 @@ export function createCombat(THREE: ScopedThreejs) {
 
     /** 首道裂隙固定在眼平线前方，后续按波次选择敌人和方位。 */
     private spawnRandomEnemy(elapsedProgress: number): CardTypes.Vector3 {
-      if (this.wave?.id === 'intro' && this.spawnedTotal === 0) {
+      if (this.spawnedTotal === 0) {
         const front = new THREE.Vector3(0, 0, -14);
         this.spawn('eye', front, 1);
         return front;
@@ -1963,35 +1987,8 @@ export function createCombat(THREE: ScopedThreejs) {
         (this.spawnedTotal % 2 ? 'bug' : 'crystal') : this.pickEnemyType(elapsedProgress);
       const radius = 13 + Math.random() * 8;
 
-      // Horizontal azimuth: strongly favor the player's front view so combat stays
-      // comfortable without constant 180° turns:
-      // ~75% core front cone (-50°..+50°), ~18% front flanks (±50°..±90°), ~7% rare rear ambush.
-      let azimuth: number;
-      if (this.wave?.id === 'intro') {
-        azimuth = (Math.random() - 0.5) * 0.32;
-      } else if (this.wave?.id === 'flanks') {
-        azimuth = (this.spawnedTotal % 2 ? 1 : -1) * 0.95;
-      } else if (this.spawnedTotal === 0) {
-        azimuth = THREE.MathUtils.degToRad((Math.random() - 0.5) * 40); // Dead-ahead (-20°..+20°)
-      } else if (this.spawnedTotal === 1) {
-        const side = Math.random() > 0.5 ? 1 : -1;
-        azimuth = THREE.MathUtils.degToRad(side * (25 + Math.random() * 30)); // Front-left or front-right
-      } else {
-        const r = Math.random();
-        if (r < 0.75) {
-          azimuth = THREE.MathUtils.degToRad((Math.random() - 0.5) * 100); // Core front (-50°..+50°)
-        } else if (r < 0.93) {
-          const side = Math.random() > 0.5 ? 1 : -1;
-          azimuth = THREE.MathUtils.degToRad(side * (50 + Math.random() * 40)); // Side flanks (±50°..±90°)
-        } else {
-          azimuth = Math.PI * 0.5 + Math.random() * Math.PI; // Occasional rear (+90°..+270°)
-        }
-      }
-
-      // Vertical elevation: keep enemies in a comfortable eye-level frontal band (-10° to +12°),
-      // weighted toward horizontal (~0°) so the player never has to raise the phone overhead.
-      const centeredRand = (Math.random() + Math.random()) * 0.5; // 0..1 peaked at 0.5
-      const elevation = THREE.MathUtils.degToRad(-10 + centeredRand * 22);
+      const azimuth = cardAzimuth();
+      const elevation = cardElevation();
       const horiz = Math.cos(elevation) * radius;
       const x = Math.sin(azimuth) * horiz;
       const y = Math.sin(elevation) * radius;
@@ -2006,7 +2003,7 @@ export function createCombat(THREE: ScopedThreejs) {
     /** 普通刷怪和领主召唤共用出场效果。 */
     private spawn(type: EnemyType, pos: CardTypes.Vector3, speedMult: number) {
       const elite = this.wave?.id === 'elite' && this.spawnedTotal % 3 === 0;
-      const enemy = new Enemy(type, pos, speedMult, false, elite ? 'elite' : 'normal');
+      const enemy = new Enemy(type, pos, speedMult, false, elite ? 'elite' : 'normal', this.spawnedTotal === 0 ? 1.5 : 0);
 
       this.enemies.push(enemy);
       this.enemyMap.set(enemy.id, enemy);
@@ -2276,8 +2273,9 @@ export function createCombat(THREE: ScopedThreejs) {
     private readonly shockwaves: ActiveShockwave[] = [];
 
     // 共享几何体
-    private readonly beamOuterGeo = new THREE.CylinderGeometry(0.036, 0.068, 1, 8, 1, true);
-    private readonly beamInnerGeo = new THREE.CylinderGeometry(0.012, 0.022, 1, 6, 1, true);
+    // 收窄近端光晕和亮芯，保留枪口环轮廓，减轻透视放大的扇形效果。
+    private readonly beamOuterGeo = new THREE.CylinderGeometry(0.018, 0.026, 1, 8, 1, true);
+    private readonly beamInnerGeo = new THREE.CylinderGeometry(0.006, 0.009, 1, 6, 1, true);
     private readonly boltOrbGeo = new THREE.SphereGeometry(0.085, 8, 6);
     private readonly shockwaveGeo = new THREE.RingGeometry(0.68, 1.0, 32);
 
@@ -2793,8 +2791,6 @@ export function createCombat(THREE: ScopedThreejs) {
     y: number;
     z: number;
     scale: number;
-    pitch: number;
-    yaw: number;
   }
 
   /**
@@ -2815,8 +2811,6 @@ export function createCombat(THREE: ScopedThreejs) {
     out.y = THREE.MathUtils.lerp(-0.27, -0.178, t);
     out.z = z;
     out.scale = THREE.MathUtils.lerp(1, 0.72, t);
-    out.pitch = THREE.MathUtils.lerp(0, 0.06, t);
-    out.yaw = THREE.MathUtils.lerp(0, 0.21, t);
     return out;
   }
 
@@ -2854,7 +2848,7 @@ export function createCombat(THREE: ScopedThreejs) {
     private recoilOffset = 0;
     private flashTimer = 0;
     private idleTime = 0;
-    private readonly layout: WeaponLayout = { x: 0.24, y: -0.27, z: -0.52, scale: 1, pitch: 0, yaw: 0 };
+    private readonly layout: WeaponLayout = { x: 0.24, y: -0.27, z: -0.52, scale: 1 };
     private lastAspect = -1;
     private lastFov = -1;
 
@@ -3107,19 +3101,25 @@ export function createCombat(THREE: ScopedThreejs) {
       });
     }
 
+    /** 让枪管轴线投影穿过准星，视觉姿态不参与命中射线计算。 */
     private applyWeaponPose(swayX: number, swayY: number, reloadTilt: number): void {
-      const { x, y, z, scale, pitch, yaw } = this.layout;
-      this.weaponGroup.position.set(
-        x + swayX * scale,
-        y + swayY * scale - reloadTilt * 0.12 * scale,
-        z + this.recoilOffset * scale
-      );
-      this.weaponGroup.rotation.set(
-        pitch + this.recoilOffset * 1.4 - reloadTilt * 0.8,
-        yaw,
-        reloadTilt * 0.35
-      );
-      this.weaponGroup.scale.setScalar(scale);
+      const { x, y, z, scale } = this.layout;
+      const group = this.weaponGroup;
+      const axisHeight = this.muzzleAnchor.position.y * scale;
+      const axisX = x + swayX * scale;
+      const axisY = y + swayY * scale + axisHeight;
+
+      // 以相机前方 2.6 个单位为视觉汇聚点，保持右下角持枪透视，避免随目标距离跳动。
+      const depth = 2.6 + z;
+      const yaw = Math.atan2(axisX, depth);
+      const pitch = Math.atan2(-axisY, Math.hypot(axisX, depth));
+      group.rotation.set(pitch - reloadTilt * 0.8, yaw, reloadTilt * 0.35, 'YXZ');
+      group.scale.setScalar(scale);
+
+      // 枪管中心略高于模型原点。绕枪管中心摆动，并沿局部 Z 轴后坐，避免开火时枪口上挑。
+      group.position.set(axisX, axisY - reloadTilt * 0.12 * scale, z);
+      group.translateY(-axisHeight);
+      group.translateZ(this.recoilOffset * scale);
     }
 
     /** 找到与准星角距最小的目标边缘，只向内修正少许，保持摄像头朝向不变。 */
@@ -3226,30 +3226,37 @@ export function createCombat(THREE: ScopedThreejs) {
       return { muzzlePos, impacts };
     }
 
-    /** 脉冲覆盖当前画面内的目标中心，排除背后、出场中及尚未解锁的领主主体。 */
+    /** 出生秒杀优先于精英减伤，盾灵破盾后承受原有的 80 点本体伤害。 */
+    private pulseDamage(enemy: Enemy): number {
+      if (enemy.state === 'spawning') return enemy.health;
+      if (enemy.role === 'lord') return enemy.maxHealth * 0.3;
+      if (enemy.role === 'elite') return enemy.maxHealth * 0.5;
+      if (enemy.role === 'core' || enemy.shield > 0) return 80;
+      return enemy.health;
+    }
+
+    /** 360° 脉冲命中所有可攻击目标，镜头视野只影响伤害数字的显示。 */
     public pulse(enemies: readonly Enemy[]): Impact[] {
       this.camera.updateMatrixWorld(true);
       const impacts: Impact[] = [];
       for (const enemy of enemies) {
-        if (!enemy.targetable) continue;
+        if (!enemy.pulseTargetable) continue;
         const point = enemy.root.position.clone();
-        const ndc = this.projVec.copy(point).project(this.camera);
-        if (Math.abs(ndc.x) > 1 || Math.abs(ndc.y) > 1 || Math.abs(ndc.z) > 1) continue;
-        impacts.push(this.hit(enemy, this.camera.position, point, 80));
+        impacts.push(this.hit(enemy, this.camera.position, point, this.pulseDamage(enemy), false, false, true));
       }
       return impacts;
     }
 
-    /** 所有伤害遵守护盾吸收规则，飘字使用击退前的世界坐标。 */
+    /** 仅普通武器伤害受护盾吸收上限限制，飘字使用击退前的世界坐标。 */
     private hit(
       enemy: Enemy, origin: CardTypes.Vector3, point: CardTypes.Vector3,
-      amount: number, isCrit = false, frost = false
+      amount: number, isCrit = false, frost = false, pulse = false
     ): Impact {
       const shield = enemy.shield;
-      const damage = shield > 0 ? Math.min(shield, amount) : amount;
+      const damage = !pulse && shield > 0 ? Math.min(shield, amount) : amount;
       // 主弹和穿透沿实际射线击退，分裂弹及脉冲沿玩家到目标的方向推开。
       const direction = this.targetWorld.copy(point).normalize();
-      const isKill = enemy.takeDamage(damage, direction);
+      const isKill = enemy.takeDamage(damage, direction, pulse);
       if (frost && !isKill) enemy.frozenFor = 0.6;
       const screen = this.projVec.copy(point).project(this.camera);
       return {

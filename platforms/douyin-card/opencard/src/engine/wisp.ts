@@ -10,8 +10,9 @@ const lineup = ['sky', 'spark', 'flame', 'sprout', 'prism'] as const
 export function mountWisp(api: MiniappRuntimeApi, info: CanvasInfo) {
   const { node, width, height, left, top } = info
   const THREE = createScopedThreejs(node, { api, displaySize: { width, height, left, top } })
-  const renderer = new THREE.WebGLRenderer({ antialias: true })
-  renderer.setPixelRatio(Math.min(THREE.pixelRatio, 2))
+  // 侧边栏预览缩小绘制缓冲区并关闭多重采样，战斗页保持原画质。
+  const renderer = new THREE.WebGLRenderer({ antialias: false })
+  renderer.setPixelRatio(Math.min(THREE.pixelRatio, 1.5))
   renderer.setSize(width, height, false)
   renderer.setClearColor(0x09132b)
   const scene = new THREE.Scene()

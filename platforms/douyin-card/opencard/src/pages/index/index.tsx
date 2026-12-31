@@ -1,24 +1,17 @@
-import { useRef, useState } from "react";
+import { useRef, useState, useEffect } from "react";
 import { Canvas, Text, View } from "@tarojs/components";
 import { navigateToMiniProgram } from "@open-dy/vibecoding-sdk-opencard/interest-card/runtime/opencard";
 import type { MiniappRuntimeApi } from "@open-dy/threejs";
 import { mountWisp, type CanvasInfo } from "../../engine/wisp";
-import { useCallback, useEffect } from "react";
+
 
 import {
-  useLoad,
   useCardTaro,
   useReady,
   useDidShow,
   useDidHide,
   useUnload,
 } from "@tarojs/taro";
-import {
-  extractOpenCardLoadData,
-  resolveCardData,
-  type CardData,
-  type OpenCardLoadData,
-} from "@/services/card-data";
 import "./index.css";
 
 // 采用官方卡面 Canvas 预加载与可见性流程。
@@ -75,7 +68,7 @@ function useOpenCardCanvas<
           waiting = true;
           const next = setTimeout(() => {
             if (timer === next) query();
-          }, 1000);
+          }, 200);
           timer = next;
           if (observerAttempted) return;
           observerAttempted = true;
@@ -102,7 +95,8 @@ function useOpenCardCanvas<
         }
       });
     };
-    query();
+    // 先让宿主提交静态卡面，隐藏时 cancel 会取消待执行的查询。
+    timer = setTimeout(() => query(), 0);
   }
 
   /* 释放监听或渲染实例。 */
@@ -137,65 +131,34 @@ function useOpenCardCanvas<
   return { failed, retry: start };
 }
 
-// 由宿主加载卡片数据，画布首帧常驻。
+// 卡面标题和入口固定，不依赖业务数据或三维场景。
 export default function IndexPage() {
-  const taroRef = useRef<openCardTaro>();
   const mountedRef = useRef(true);
-  const bootstrappedRef = useRef(false);
-  const loadDataRef = useRef<OpenCardLoadData>();
-  const [cardData, setCardData] = useState<CardData | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
-
+  const [rendered, setRendered] = useState(false);
+  const [launching, setLaunching] = useState(false);
   useEffect(() => {
-    return () => {
-      mountedRef.current = false;
-    };
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
   }, []);
-
-  const bootstrapCardData = useCallback(async () => {
-    const taro = taroRef.current;
-    if (!taro) {
-      return;
-    }
-
-    const data = await resolveCardData(taro, loadDataRef.current);
-    if (!mountedRef.current) {
-      return;
-    }
-    setCardData(data ?? null);
-    setIsLoading(false);
-  }, []);
-
-  const tryBootstrapCardData = useCallback(() => {
-    if (bootstrappedRef.current || !taroRef.current) {
-      return;
-    }
-    bootstrappedRef.current = true;
-    void bootstrapCardData();
-  }, [bootstrapCardData]);
-
-  useLoad((...args: unknown[]) => {
-    const query = args[0] as Record<string, unknown> | undefined;
-    const data = args[1] as OpenCardLoadData | undefined;
-    loadDataRef.current = extractOpenCardLoadData(query, data);
-    tryBootstrapCardData();
-  });
+  // 从战局返回后恢复入口。
+  useDidShow(() => setLaunching(false));
 
   const enterGame = useRef<() => void>();
   const [launchFailed, setLaunchFailed] = useState(false);
   useCardTaro((taro) => {
-    taroRef.current = taro;
     // 只在玩家点击后进入本卡落地页，预览与线上环境由宿主 SDK 选择。
     enterGame.current = () => {
+      setLaunching(true);
       setLaunchFailed(false);
       // 只有推广页的开始按钮携带开局标记，普通入口仍展示首页。
       void navigateToMiniProgram(taro, { path: "pages/index/index?autoStart=1" }).catch(
         () => {
-          if (mountedRef.current) setLaunchFailed(true);
+          if (!mountedRef.current) return;
+          setLaunching(false);
+          setLaunchFailed(true);
         },
       );
     };
-    tryBootstrapCardData();
   });
 
   const model = useRef<ReturnType<typeof mountWisp>>();
@@ -209,7 +172,10 @@ export default function IndexPage() {
     (api, info) => {
       const instance = mountWisp(api as unknown as MiniappRuntimeApi, info);
       model.current = instance;
+      // mountWisp 已同步绘制第一帧，此时再撤下静态精灵。
+      setRendered(true);
       return () => {
+        if (mountedRef.current) setRendered(false);
         instance.dispose();
         model.current = undefined;
       };
@@ -221,15 +187,22 @@ export default function IndexPage() {
         className="widget-body"
         __lynx_timing_flag="__lynx_timing_actual_fmp"
       >
-        {/* 卡片数据加载完成后，在模型上方原位显示迎战提示。 */}
-        <Text className="label">
-          {isLoading && !cardData ? "正在唤醒精灵" : "快来阻击来袭的果冻吧"}
-        </Text>
-        <Canvas className="stage" type="webgl" id="wisp" onClick={tap} />
+        <Text className="label">快来阻击来袭的果冻吧</Text>
+        <View className="stage">
+          <Canvas className="scene" type="webgl" id="wisp" onClick={tap} />
+          {/* 使用基础视图绘制蓝色果冻，首屏无需下载素材，失败时保留。 */}
+          {!rendered && <View className="poster">
+            <View className="jelly">
+              <View className="shine" />
+              <View className="eye" />
+              <View className="eye" />
+            </View>
+          </View>}
+        </View>
         {failed && <Text className="hint" onClick={retry}>精灵加载失败，点击重试</Text>}
-        <View className="action" onClick={() => enterGame.current?.()}>
+        <View className="action" onClick={launching ? undefined : () => enterGame.current?.()}>
           <Text className="caption">
-            {launchFailed ? "打开失败 · 点击重试" : "立即迎战"}
+            {launching ? "进入中…" : launchFailed ? "点击重试" : "立即迎战"}
           </Text>
         </View>
       </View>

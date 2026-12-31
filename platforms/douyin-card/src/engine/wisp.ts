@@ -31,6 +31,8 @@ export function mountWisp(api: MiniappRuntimeApi, info: CanvasInfo, publish: (st
   let previous = 0
   let yaw = 0
   let pitch = 0
+  let targetYaw = 0
+  let targetPitch = 0
   let paused = true
   // 同一分辨率复用纹理，最新相机帧在下一次渲染时上传 GPU。
   function newTexture(data: Uint8Array, w: number, h: number) {
@@ -50,10 +52,20 @@ export function mountWisp(api: MiniappRuntimeApi, info: CanvasInfo, publish: (st
     texture?.dispose()
     texture = undefined
   }
-  // 位移以弧度表示，拖动与陀螺仪共用同一视角。
+  // 限制上下视角，避免越过头顶后画面翻转。
+  function clampPitch(value: number) {
+    return Math.max(-1.45, Math.min(1.45, value))
+  }
+  // 传感器只累计目标角度，保持连续转身时的旋转方向。
+  function aimMotion(dx: number, dy: number) {
+    targetYaw += dx
+    targetPitch = clampPitch(targetPitch + dy)
+  }
+  // 手势同时平移当前视角和目标，保留即时响应。
   function aim(dx: number, dy: number) {
+    aimMotion(dx, dy)
     yaw += dx
-    pitch = Math.max(-1.45, Math.min(1.45, pitch + dy))
+    pitch = clampPitch(pitch + dy)
     camera.rotation.set(pitch, yaw, 0, 'YXZ')
   }
   // 恢复首帧清空时间差，后台时长不计入波次和冷却。
@@ -61,6 +73,11 @@ export function mountWisp(api: MiniappRuntimeApi, info: CanvasInfo, publish: (st
     if (paused) return
     const dt = previous ? Math.min(0.05, Math.max(0, (now - previous) / 1000)) : 0
     previous = now
+    // 以 20ms 时间常数平滑体感输入，先更新视角，让命中判定与画面一致。
+    const blend = 1 - Math.exp(-dt / 0.02)
+    yaw += (targetYaw - yaw) * blend
+    pitch += (targetPitch - pitch) * blend
+    camera.rotation.set(pitch, yaw, 0, 'YXZ')
     sky?.update(dt)
     game.update(dt)
     renderer.render(scene, camera)
@@ -70,6 +87,9 @@ export function mountWisp(api: MiniappRuntimeApi, info: CanvasInfo, publish: (st
     // 隐藏保留本局，卸载才销毁整个画布。
     pause() {
       paused = true
+      // 放弃尚未显示的体感位移，恢复时从暂停画面继续。
+      targetYaw = yaw
+      targetPitch = pitch
       game.release()
       renderer.setAnimationLoop(null)
     },
@@ -80,7 +100,7 @@ export function mountWisp(api: MiniappRuntimeApi, info: CanvasInfo, publish: (st
       paused = false
       renderer.setAnimationLoop(frame)
     },
-    aim, clearCamera,
+    aim, aimMotion, clearCamera,
     // 帧格式来自 CameraContext.onCameraFrame，按中心裁切保持比例。
     receive(data: ArrayBuffer, w: number, h: number) {
       if (!LIVE_CAMERA_ENABLED) return
@@ -96,8 +116,8 @@ export function mountWisp(api: MiniappRuntimeApi, info: CanvasInfo, publish: (st
     },
     // 校准只改变观察方向，不移动战场内目标。
     reset() {
-      yaw = pitch = 0
-      aim(0, 0)
+      targetYaw = targetPitch = yaw = pitch = 0
+      camera.rotation.set(0, 0, 0, 'YXZ')
     },
     // 退出页面时释放场景及相机纹理。
     dispose() {

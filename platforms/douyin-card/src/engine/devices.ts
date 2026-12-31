@@ -24,7 +24,7 @@ export function trackMotion(model: Model, report: (s: string) => void, fail: (s:
     if (!active || s.result === -1) return
     if (last) {
       const dt = Math.min(100, Math.max(0, s.t - last)) / 1000
-      model.aim(s.y * dt, s.x * dt)
+      model.aimMotion(s.y * dt, s.x * dt)
     }
     // 只在收到首个有效样本时点亮状态，避免周期性刷新 HUD。
     if (!received) {
@@ -35,6 +35,7 @@ export function trackMotion(model: Model, report: (s: string) => void, fail: (s:
   }
   device.onGyroscopeChange(sample)
   device.startGyroscope({
+    // 抖音陀螺仪最小采样间隔为 50ms，低于该值会启动失败。视角由渲染循环逐帧平滑更新。
     interval: 50,
     success() { if (!active) device.stopGyroscope() },
     fail(error) {

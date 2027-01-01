@@ -84,8 +84,8 @@ export class PickupRenderer extends PickupManager {
   }
 
   /** 准星重叠时优先高亮最近的圆盘，未瞄准时提示最靠近准星的可见光球。 */
-  override update(dt: number, camera: THREE.PerspectiveCamera, shields: number, weapon: WeaponSystem, debugNoReload: boolean) {
-    super.update(dt, camera, shields, weapon, debugNoReload);
+  override update(dt: number, camera: THREE.PerspectiveCamera, shields: number, weapon: WeaponSystem, debugNoReload: boolean, pulseFull: boolean) {
+    super.update(dt, camera, shields, weapon, debugNoReload, pulseFull);
     this.prompt = '';
     let focused = -1;
     let depth = Infinity;

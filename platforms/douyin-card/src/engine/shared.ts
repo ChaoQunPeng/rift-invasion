@@ -2241,6 +2241,8 @@ export function createCombat(THREE: ScopedThreejs) {
   }
 
   interface ActiveBeam {
+    /** 记录开火时的宽度，消散过程中不受后续拾取影响。 */
+    widthScale: number;
     outerMesh: CardTypes.Mesh<CardTypes.CylinderGeometry, CardTypes.MeshBasicMaterial>;
     innerMesh: CardTypes.Mesh<CardTypes.CylinderGeometry, CardTypes.MeshBasicMaterial>;
     orbMesh: CardTypes.Mesh<CardTypes.SphereGeometry, CardTypes.MeshBasicMaterial>;
@@ -2331,7 +2333,7 @@ export function createCombat(THREE: ScopedThreejs) {
 
     // 共享几何体
     // 收窄近端光晕和亮芯，保留枪口环轮廓，减轻透视放大的扇形效果。
-    private readonly beamOuterGeo = new THREE.CylinderGeometry(0.018, 0.026, 1, 8, 1, true);
+    private readonly beamOuterGeo = new THREE.CylinderGeometry(BEAM_TIP_RADIUS, 0.026, 1, 8, 1, true);
     private readonly beamInnerGeo = new THREE.CylinderGeometry(0.006, 0.009, 1, 6, 1, true);
     private readonly boltOrbGeo = new THREE.SphereGeometry(0.085, 8, 6);
     private readonly shockwaveGeo = new THREE.RingGeometry(0.68, 1.0, 32);
@@ -2454,7 +2456,7 @@ export function createCombat(THREE: ScopedThreejs) {
     }
 
     /** 高饱和双层霓虹脉冲光束 + 高速飞行能量弹头。 */
-    public spawnBeam(start: CardTypes.Vector3, end: CardTypes.Vector3, isHit: boolean, colorHex?: number): void {
+    public spawnBeam(start: CardTypes.Vector3, end: CardTypes.Vector3, isHit: boolean, widthScale: number, colorHex?: number): void {
       this.dirVec.subVectors(end, start);
       const length = Math.max(0.2, this.dirVec.length());
       this.midVec.addVectors(start, end).multiplyScalar(0.5);
@@ -2485,12 +2487,12 @@ export function createCombat(THREE: ScopedThreejs) {
 
       const outerMesh = new THREE.Mesh(this.beamOuterGeo, outerMat);
       outerMesh.position.copy(this.midVec);
-      outerMesh.scale.set(1, length, 1);
+      outerMesh.scale.set(widthScale, length, widthScale);
       outerMesh.quaternion.setFromUnitVectors(this.upVec, this.dirVec);
 
       const innerMesh = new THREE.Mesh(this.beamInnerGeo, innerMat);
       innerMesh.position.copy(this.midVec);
-      innerMesh.scale.set(1, length, 1);
+      innerMesh.scale.set(widthScale, length, widthScale);
       innerMesh.quaternion.copy(outerMesh.quaternion);
 
       const orbMesh = new THREE.Mesh(this.boltOrbGeo, orbMat);
@@ -2498,6 +2500,7 @@ export function createCombat(THREE: ScopedThreejs) {
 
       this.scene.add(outerMesh, innerMesh, orbMesh);
       this.beams.push({
+        widthScale,
         outerMesh,
         innerMesh,
         orbMesh,
@@ -2644,13 +2647,15 @@ export function createCombat(THREE: ScopedThreejs) {
         }
         const p = beam.age / beam.lifetime;
         const remain = 1 - p;
+        // 亮芯和外晕按相同比例缩窄，保持原有淡出节奏。
+        const width = remain * beam.widthScale;
         beam.outerMesh.material.opacity = remain * 0.68;
-        beam.outerMesh.scale.x = remain * 1.15;
-        beam.outerMesh.scale.z = remain * 1.15;
+        beam.outerMesh.scale.x = width * 1.15;
+        beam.outerMesh.scale.z = width * 1.15;
 
         beam.innerMesh.material.opacity = remain * 0.94;
-        beam.innerMesh.scale.x = remain;
-        beam.innerMesh.scale.z = remain;
+        beam.innerMesh.scale.x = width;
+        beam.innerMesh.scale.z = width;
 
         // 能量弹头前 70% 时间飞向目标，末段膨胀消散
         const travel = Math.min(1, p / 0.68);
@@ -2823,11 +2828,12 @@ export function createCombat(THREE: ScopedThreejs) {
   }
 
 // pickups/PickupTypes.ts
-  /** 两端的生命状态各自维护，拾取时只回传本次新增的屏障次数。 */
+  /** 两端各自维护战斗状态，拾取时回传屏障增量和脉冲充满标记。 */
   interface PickupEffect {
     weapon: WeaponSystem;
     level: number;
     barriersAdded: number;
+    fillPulse: boolean;
   }
 
   /** 注册表只存静态定义，层数、出现记录及剩余时间由每局独立持有。 */
@@ -2840,15 +2846,29 @@ export function createCombat(THREE: ScopedThreejs) {
     max: number;
     guaranteedAt?: number;
     currentLevel?(barriers: number): number;
-    /** 按生成次数限制，错过光球也不会再次出现。 */
-    oncePerRun?: boolean;
-    /** 被动道具只记录层数，无需立即结算。 */
-    apply?(effect: PickupEffect): void;
+    apply(effect: PickupEffect): void;
     timed?: {
       duration: number;
       expire(weapon: WeaponSystem, debugNoReload: boolean): void;
     };
   }
+
+// pickups/items/Pulse.ts
+  /** 独立于普通权重，避免其他道具满级后充能越来越常见。 */
+  const PULSE_PICKUP_CHANCE = 0.06;
+
+  const pulsePickup: PickupDefinition = {
+    name: '脉冲充能', detail: '立即充满脉冲', color: '#bb83ff', weight: 0, max: Infinity,
+    // 闪电不左右对称，使用未镜像的圆盘坐标。
+    icon: `
+        float bolt = min(lineDist(p, vec2(.13,.37), vec2(-.19,-.02)),
+                         lineDist(p, vec2(-.19,-.02), vec2(.18,.04)));
+        return min(bolt, lineDist(p, vec2(.18,.04), vec2(-.13,-.37)));`,
+    /** 只补满能量，保留玩家手动释放的时机。 */
+    apply(effect) {
+      effect.fillPulse = true;
+    },
+  };
 
 // pickups/items/Ammo.ts
   const ammoPickup: PickupDefinition = {
@@ -2864,38 +2884,36 @@ export function createCombat(THREE: ScopedThreejs) {
     },
   };
 
-// pickups/items/KillHeal.ts
-  /** 拾取后由击杀结算读取层数，每层回复 1 点生命。 */
-  const killHealPickup: PickupDefinition = {
-    name: '击杀回血', detail: '本局每击杀一只回复 1 点生命', color: '#6ff58c',
-    weight: 40, max: 1, oncePerRun: true,
-    // 左右镜像的圆弧和斜线组成心形。
-    icon: `
-        float arc = abs(length(q - vec2(.18,.12)) - .2);
-        return min(max(arc, -.02 - q.y), lineDist(q, vec2(.32,-.02), vec2(0.,-.35)));`,
-  };
-
 // pickups/items/Power.ts
+  // 提示与实际伤害共用每次拾取的固定增量。
+  const POWER_STEP = 5;
+
   const powerPickup: PickupDefinition = {
-    name: '攻击强化', detail: '攻击 +20%', color: '#ff7586', weight: 20, max: 10,
+    name: '攻击强化', detail: `攻击 +${POWER_STEP}`, color: '#ff7586', weight: 20, max: Infinity,
     icon: `
         return min(lineDist(q, vec2(0.,.36), vec2(.3,.1)),
                    lineDist(q, vec2(0.,.04), vec2(.3,-.22)));`,
-    /** 每层按基础伤害增加 20%，各层相加。 */
+    /** 按本局累计拾取次数计算固定加成，无层数上限。 */
     apply({ weapon, level }) {
-      weapon.setPowerBonus(level * 0.2);
+      weapon.setPowerBonus(level * POWER_STEP);
     },
   };
 
 // pickups/items/Spread.ts
+  /** 按等级列出 4°、8°、12° 三圈的发数，中心主弹另计。 */
+  const spreadRings = [
+    [], [3], [0, 5], [3, 4], [3, 6], [4, 7],
+    [3, 4, 6], [3, 5, 7], [4, 5, 8], [4, 6, 9], [4, 7, 10],
+  ];
+
   const spreadPickup: PickupDefinition = {
-    name: '多重射击', detail: '弹道 +2', color: '#d298ff', weight: 20, max: 2,
+    name: '多重射击', detail: '旋转散射 · 最高 22 发', color: '#d298ff', weight: 20, max: spreadRings.length - 1,
     icon: `
         return min(lineDist(q, vec2(0.,-.25), vec2(0.,.36)),
                    lineDist(q, vec2(.14,-.25), vec2(.35,.21)));`,
     // 前两次未出现时第三次保底，错过也计为出现。
     guaranteedAt: 3,
-    /** 每层增加左右各一条弹道。 */
+    /** 保留主弹，按当前等级重新排列外围弹道。 */
     apply({ weapon, level }) {
       weapon.setSpread(level);
     },
@@ -2958,10 +2976,11 @@ export function createCombat(THREE: ScopedThreejs) {
     shield: shieldPickup,
     burst: burstPickup,
     ammo: ammoPickup,
-    killHeal: killHealPickup,
+    pulse: pulsePickup,
   };
 
-  const pickupItems = Object.values(pickupRegistry);
+  // 多重射击的密集光束遮挡准星，暂时从生成列表排除，第三次保底也随之停用。
+  const pickupItems = Object.values(pickupRegistry).filter(item => item !== pickupRegistry.spread);
 
 // pickups/PickupManager.ts
   /** 每个战斗实例单独创建记录，重开时统一清空。 */
@@ -3000,8 +3019,8 @@ export function createCombat(THREE: ScopedThreejs) {
     }
 
     // HUD 每帧读取倒计时，初始化时定位一次，重开时原地清空记录。
+    private readonly pulseSlot = this.slots.find(slot => slot.item === pickupRegistry.pulse)!;
     private readonly burstSlot = this.slots.find(slot => slot.item === pickupRegistry.burst)!;
-    private readonly killHealSlot = this.slots.find(slot => slot.item === pickupRegistry.killHeal)!;
     private current = this.slots[0];
     private next = 0.5;
     private count = 0;
@@ -3021,7 +3040,7 @@ export function createCombat(THREE: ScopedThreejs) {
     }
 
     /** 只在战斗推进时计时，屏障按剩余次数重新进入掉落池。 */
-    update(dt: number, camera: CardTypes.PerspectiveCamera, shields: number, weapon: WeaponSystem, debugNoReload: boolean) {
+    update(dt: number, camera: CardTypes.PerspectiveCamera, shields: number, weapon: WeaponSystem, debugNoReload: boolean, pulseFull: boolean) {
       for (const slot of this.slots) {
         const { currentLevel, timed } = slot.item;
         if (currentLevel) slot.level = currentLevel(shields);
@@ -3037,7 +3056,7 @@ export function createCombat(THREE: ScopedThreejs) {
         if (ball.life <= 0) this.remove(ball);
       }
       this.next -= dt;
-      if (this.next <= 0 && this.targets.length < this.balls.length) this.spawn(camera);
+      if (this.next <= 0 && this.targets.length < this.balls.length) this.spawn(camera, pulseFull);
       for (const ball of this.balls) {
         if (!ball.label.visible) continue;
         ball.label.quaternion.copy(camera.quaternion);
@@ -3082,14 +3101,16 @@ export function createCombat(THREE: ScopedThreejs) {
     }
 
     /** 在场同类光球预留层数，避免多个光球同时拾取后超过上限。 */
-    private spawn(camera: CardTypes.PerspectiveCamera) {
+    private spawn(camera: CardTypes.PerspectiveCamera, pulseFull: boolean) {
       const pool = this.slots.filter(slot =>
-        !(slot.item.oncePerRun && slot.offered) && slot.level + slot.pending < slot.item.max
+        slot !== this.pulseSlot && slot.level + slot.pending < slot.item.max
       );
       let roll = Math.random() * pool.reduce((sum, slot) => sum + slot.item.weight, 0);
       this.count++;
       const guaranteed = pool.find(slot => !slot.offered && slot.item.guaranteedAt === this.count);
-      const slot = guaranteed ?? pool.find(slot => (roll -= slot.item.weight) < 0)!;
+      // 脉冲未满时独立抽取，未抽中或已满时由普通道具分配剩余概率。
+      const pulse = !pulseFull && Math.random() < PULSE_PICKUP_CHANCE;
+      const slot = guaranteed ?? (pulse ? this.pulseSlot : pool.find(slot => (roll -= slot.item.weight) < 0)!);
       slot.offered = true;
       slot.pending++;
       const ball = this.balls.find(entry => !entry.label.visible)!;
@@ -3119,22 +3140,9 @@ export function createCombat(THREE: ScopedThreejs) {
 
     /** 在各端原有的音效、粒子与状态同步之间结算本次效果。 */
     applyEffect(weapon: WeaponSystem) {
-      const effect: PickupEffect = { weapon, level: this.current.level, barriersAdded: 0 };
-      this.current.item.apply?.(effect);
-      return effect.barriersAdded;
-    }
-
-    /** 两端 HUD 按各自的格式展示同一份层数和倒计时。 */
-    get levels() {
-      return {
-        power: this.slots.find(slot => slot.item === pickupRegistry.power)!.level,
-        spread: this.slots.find(slot => slot.item === pickupRegistry.spread)!.level,
-      };
-    }
-
-    /** 生成时只标记出现，实际拾取后才开始回血。 */
-    get healthPerKill() {
-      return this.killHealSlot.level;
+      const effect: PickupEffect = { weapon, level: this.current.level, barriersAdded: 0, fillPulse: false };
+      this.current.item.apply(effect);
+      return effect;
     }
 
     get seconds() {
@@ -3229,8 +3237,8 @@ export function createCombat(THREE: ScopedThreejs) {
     }
 
     /** 准星重叠时优先高亮最近的圆盘，未瞄准时提示最靠近准星的可见光球。 */
-    override update(dt: number, camera: CardTypes.PerspectiveCamera, shields: number, weapon: WeaponSystem, debugNoReload: boolean) {
-      super.update(dt, camera, shields, weapon, debugNoReload);
+    override update(dt: number, camera: CardTypes.PerspectiveCamera, shields: number, weapon: WeaponSystem, debugNoReload: boolean, pulseFull: boolean) {
+      super.update(dt, camera, shields, weapon, debugNoReload, pulseFull);
       this.prompt = '';
       let focused = -1;
       let depth = Infinity;
@@ -3283,6 +3291,9 @@ export function createCombat(THREE: ScopedThreejs) {
   }
 
 // WeaponSystem.ts
+  /** 激光目标端的初始外半径，渲染与擦边判定共用世界单位。 */
+  const BEAM_TIP_RADIUS = 0.018;
+
   // 一次开火只扣一发子弹，每个目标单独结算伤害和击杀。
   interface Impact {
     enemy: Enemy;
@@ -3379,21 +3390,50 @@ export function createCombat(THREE: ScopedThreejs) {
     private readonly hits: CardTypes.Intersection[] = [];
     private readonly projVec = new THREE.Vector3();
 
-    private readonly sideEnds = Array.from({ length: 4 }, () => new THREE.Vector3());
+    // 满级齐射可能全部落空，每条光束需要独立的终点。
+    private readonly sideEnds = Array.from({
+      length: spreadRings[spreadRings.length - 1].reduce((total, count) => total + count, 0),
+    }, () => new THREE.Vector3());
+    private readonly offsets = this.sideEnds.map(() => new THREE.Vector2());
     private readonly sideAim = new THREE.Vector2();
     private readonly pickupHits: CardTypes.Intersection[] = [];
     private powerBonus = 0;
-    private spread = 0;
+    private readonly colliderMatrix = new THREE.Matrix4();
+    private readonly colliderScale = new THREE.Vector3();
+
+    /** 攻击加成前 100 点每点增粗 1%，之后减半，+300 时达到三倍。 */
+    public get beamWidthScale() {
+      const bonus = this.powerBonus;
+      return 1 + Math.min(bonus, 100) / 100 + Math.min(200, Math.max(0, bonus - 100)) / 200;
+    }
+    private sideCount = 0;
     public burstActive = false;
 
-    /** 接收本局累计的攻击加成比例。 */
+    /** 两端界面和命中检测共用总发数，包含始终保留的中心主弹。 */
+    public get pelletsPerShot() {
+      return 1 + this.sideCount;
+    }
+
+    /** 两端直接展示已生效的固定加成。 */
+    public get attackBonus() {
+      return this.powerBonus;
+    }
+
+    /** 接收本局累计的攻击点数。 */
     public setPowerBonus(bonus: number) {
       this.powerBonus = bonus;
     }
 
-    /** 每层多重射击在中央弹道两侧各加一条射线。 */
+    /** 只在升级或重开时计算各圈偏移，相邻圈错开半格。 */
     public setSpread(spread: number) {
-      this.spread = spread;
+      this.sideCount = 0;
+      spreadRings[spread].forEach((count, ring) => {
+        const radius = Math.tan(THREE.MathUtils.degToRad(4 * (ring + 1)));
+        for (let i = 0; i < count; i++) {
+          const angle = (i + (ring % 2) * 0.5) * Math.PI * 2 / count;
+          this.offsets[this.sideCount++].set(Math.cos(angle) * radius, Math.sin(angle) * radius);
+        }
+      });
     }
 
     /** 扩容同时补满，取消最后一发触发的自动换弹。 */
@@ -3673,6 +3713,25 @@ export function createCombat(THREE: ScopedThreejs) {
       group.translateZ(this.recoilOffset * scale);
     }
 
+    /** 只在本次射线检测中扩展怪物碰撞球，随后恢复原尺寸供暴击判定使用。 */
+    private intersectEnemies(targets: CardTypes.Mesh[]): void {
+      const extra = BEAM_TIP_RADIUS * (this.beamWidthScale - 1);
+      if (!extra) {
+        this.raycaster.intersectObjects(targets, false, this.hits);
+        return;
+      }
+      for (const target of targets) {
+        const world = target.matrixWorld;
+        this.colliderMatrix.copy(world);
+        // 按世界半径增加相同的擦边宽度，避免大型怪物获得额外倍率。
+        world.scale(this.colliderScale.setScalar(1 + extra / world.getMaxScaleOnAxis()));
+        target.raycast(this.raycaster, this.hits);
+        world.copy(this.colliderMatrix);
+      }
+      // 逐个检测后恢复从近到远的顺序，保证前排遮挡和穿透顺序不变。
+      this.hits.sort((a, b) => a.distance - b.distance);
+    }
+
     /** 找到与准星角距最小的目标边缘，只向内修正少许，保持摄像头朝向不变。 */
     private assistRay(targets: CardTypes.Mesh[]): void {
       const ray = this.raycaster.ray;
@@ -3696,7 +3755,7 @@ export function createCombat(THREE: ScopedThreejs) {
 
       // 按修正后的方向重新检测所有目标，避免穿透前方怪物。
       ray.lookAt(this.assistPoint);
-      this.raycaster.intersectObjects(targets, false, this.hits);
+      this.intersectEnemies(targets);
     }
 
     /** 确认目标后再扣弹，自动瞄准落空时不产生后坐力或开火冷却。 */
@@ -3705,7 +3764,7 @@ export function createCombat(THREE: ScopedThreejs) {
       this.raycaster.setFromCamera(CENTER_NDC, this.camera);
       const targets = enemyManager.getRaycastTargets();
       this.hits.length = 0;
-      this.raycaster.intersectObjects(targets, false, this.hits);
+      this.intersectEnemies(targets);
       // 道具光球绘制在最前层，准星直接命中时优先拾取，辅助瞄准不吸附道具。
       this.pickupHits.length = 0;
       // 仅中央射线检测在场光球，按交点距离只拾取最近的一个。
@@ -3725,7 +3784,7 @@ export function createCombat(THREE: ScopedThreejs) {
       if (pickup) return { muzzlePos, impacts: [], pickup: pickup.object, missPoint: pickup.point };
       const impacts: Impact[] = [];
       const ray = this.raycaster.ray;
-      const base = 24 * (1 + 0.3 * levels.power + this.powerBonus);
+      const base = 24 * (1 + 0.3 * levels.power) + this.powerBonus;
       const struck = new Set<Enemy>();
       let firstHitPoint: CardTypes.Vector3 | null = null;
 
@@ -3744,22 +3803,27 @@ export function createCombat(THREE: ScopedThreejs) {
         if (struck.size >= 1 + levels.pierce) break;
       }
 
-      // 侧弹间隔 4°，各自结算半伤。主弹落空时仍保留侧弹命中。
-      if (this.spread) {
+      // 外围弹道独立结算半伤。主弹落空时仍保留侧弹命中。
+      if (this.sideCount) {
         const missPoint = firstHitPoint ? undefined : ray.at(32, this.missPoint);
         const sideMisses: CardTypes.Vector3[] = [];
-        const halfWidth = Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)) * this.camera.aspect;
-        for (let i = -this.spread; i <= this.spread; i++) {
-          if (!i) continue;
-          this.sideAim.set(Math.tan(THREE.MathUtils.degToRad(i * 4)) / halfWidth, 0);
+        // 每枪整体随机旋转一次，按当前视场和宽高比投影到准星周围。
+        const rotation = Math.random() * Math.PI * 2;
+        const scale = 1 / Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2));
+        const cos = Math.cos(rotation) * scale;
+        const sin = Math.sin(rotation) * scale;
+        for (let i = 0; i < this.sideCount; i++) {
+          const { x, y } = this.offsets[i];
+          this.sideAim.set((x * cos - y * sin) / this.camera.aspect, x * sin + y * cos);
           this.raycaster.setFromCamera(this.sideAim, this.camera);
           this.hits.length = 0;
-          this.raycaster.intersectObjects(targets, false, this.hits);
+          this.intersectEnemies(targets);
           const hit = this.hits[0];
           const enemy = hit && enemyManager.getEnemyById(hit.object.userData.enemyId);
           // 同轮前一颗子弹可能已经击杀该目标。
-          if (enemy?.targetable) impacts.push(this.hit(enemy, muzzlePos, hit.point, Math.round(base / 2)));
-          else sideMisses.push(ray.at(32, this.sideEnds[sideMisses.length]));
+          if (enemy?.targetable) {
+            impacts.push(this.hit(enemy, muzzlePos, hit.point, Math.round(base / 2)));
+          } else sideMisses.push(ray.at(32, this.sideEnds[sideMisses.length]));
         }
         return { muzzlePos, impacts, missPoint, sideMisses };
       }

@@ -1,3 +1,4 @@
+import { PULSE_PICKUP_CHANCE } from './items/Pulse';
 import * as THREE from 'three';
 import type { WeaponSystem } from '../WeaponSystem';
 import type { PickupEffect } from './PickupTypes';
@@ -39,8 +40,8 @@ export class PickupManager {
   }
 
   // HUD 每帧读取倒计时，初始化时定位一次，重开时原地清空记录。
+  private readonly pulseSlot = this.slots.find(slot => slot.item === pickupRegistry.pulse)!;
   private readonly burstSlot = this.slots.find(slot => slot.item === pickupRegistry.burst)!;
-  private readonly killHealSlot = this.slots.find(slot => slot.item === pickupRegistry.killHeal)!;
   private current = this.slots[0];
   private next = 0.5;
   private count = 0;
@@ -60,7 +61,7 @@ export class PickupManager {
   }
 
   /** 只在战斗推进时计时，屏障按剩余次数重新进入掉落池。 */
-  update(dt: number, camera: THREE.PerspectiveCamera, shields: number, weapon: WeaponSystem, debugNoReload: boolean) {
+  update(dt: number, camera: THREE.PerspectiveCamera, shields: number, weapon: WeaponSystem, debugNoReload: boolean, pulseFull: boolean) {
     for (const slot of this.slots) {
       const { currentLevel, timed } = slot.item;
       if (currentLevel) slot.level = currentLevel(shields);
@@ -76,7 +77,7 @@ export class PickupManager {
       if (ball.life <= 0) this.remove(ball);
     }
     this.next -= dt;
-    if (this.next <= 0 && this.targets.length < this.balls.length) this.spawn(camera);
+    if (this.next <= 0 && this.targets.length < this.balls.length) this.spawn(camera, pulseFull);
     for (const ball of this.balls) {
       if (!ball.label.visible) continue;
       ball.label.quaternion.copy(camera.quaternion);
@@ -121,14 +122,16 @@ export class PickupManager {
   }
 
   /** 在场同类光球预留层数，避免多个光球同时拾取后超过上限。 */
-  private spawn(camera: THREE.PerspectiveCamera) {
+  private spawn(camera: THREE.PerspectiveCamera, pulseFull: boolean) {
     const pool = this.slots.filter(slot =>
-      !(slot.item.oncePerRun && slot.offered) && slot.level + slot.pending < slot.item.max
+      slot !== this.pulseSlot && slot.level + slot.pending < slot.item.max
     );
     let roll = Math.random() * pool.reduce((sum, slot) => sum + slot.item.weight, 0);
     this.count++;
     const guaranteed = pool.find(slot => !slot.offered && slot.item.guaranteedAt === this.count);
-    const slot = guaranteed ?? pool.find(slot => (roll -= slot.item.weight) < 0)!;
+    // 脉冲未满时独立抽取，未抽中或已满时由普通道具分配剩余概率。
+    const pulse = !pulseFull && Math.random() < PULSE_PICKUP_CHANCE;
+    const slot = guaranteed ?? (pulse ? this.pulseSlot : pool.find(slot => (roll -= slot.item.weight) < 0)!);
     slot.offered = true;
     slot.pending++;
     const ball = this.balls.find(entry => !entry.label.visible)!;
@@ -158,22 +161,9 @@ export class PickupManager {
 
   /** 在各端原有的音效、粒子与状态同步之间结算本次效果。 */
   applyEffect(weapon: WeaponSystem) {
-    const effect: PickupEffect = { weapon, level: this.current.level, barriersAdded: 0 };
-    this.current.item.apply?.(effect);
-    return effect.barriersAdded;
-  }
-
-  /** 两端 HUD 按各自的格式展示同一份层数和倒计时。 */
-  get levels() {
-    return {
-      power: this.slots.find(slot => slot.item === pickupRegistry.power)!.level,
-      spread: this.slots.find(slot => slot.item === pickupRegistry.spread)!.level,
-    };
-  }
-
-  /** 生成时只标记出现，实际拾取后才开始回血。 */
-  get healthPerKill() {
-    return this.killHealSlot.level;
+    const effect: PickupEffect = { weapon, level: this.current.level, barriersAdded: 0, fillPulse: false };
+    this.current.item.apply(effect);
+    return effect;
   }
 
   get seconds() {

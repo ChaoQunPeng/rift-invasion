@@ -60,8 +60,8 @@ export const HUD: React.FC<HUDProps> = ({
   const burstSeconds = useGameStore(s => s.burstSeconds);
   const unlimitedAmmo = useGameStore(s => s.debugNoReload) || burstSeconds > 0;
   const barriers = useGameStore(s => s.barriers);
-  const attackStacks = useGameStore(s => s.attackStacks);
-  const spreadStacks = useGameStore(s => s.spreadStacks);
+  const attackBonus = useGameStore(s => s.attackBonus);
+  const pelletsPerShot = useGameStore(s => s.pelletsPerShot);
   const pickupMessage = useGameStore(s => s.pickupMessage);
   const aimAssist = useGameStore((s) => s.aimAssist);
   const cameraError = useGameStore((s) => s.cameraError);
@@ -168,10 +168,10 @@ export const HUD: React.FC<HUDProps> = ({
           <div className="bar-track">
             <div className="bar-fill health-fill" style={{ width: `${healthPct}%` }} />
           </div>
-          {endless && (attackStacks > 0 || spreadStacks > 0) && (
+          {endless && (attackBonus > 0 || pelletsPerShot > 1) && (
             <div className="pickup-stats">
-              {attackStacks > 0 && <span>攻击 +{attackStacks * 20}%</span>}
-              {spreadStacks > 0 && <span>{1 + spreadStacks * 2} 发齐射</span>}
+              {attackBonus > 0 && <span>攻击 +{attackBonus}</span>}
+              {pelletsPerShot > 1 && <span>{pelletsPerShot} 发齐射</span>}
             </div>
           )}
           {combo > 0 && (

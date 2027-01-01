@@ -98,7 +98,7 @@ export function createEndless(three: ScopedThreejs, scene: ThreeScene, camera: T
     for (const impact of impacts) {
       const { enemy, point, isCrit, shieldHit, damage } = impact
       const color = shieldHit ? 0xf9a8d4 : isCrit ? 0xfacc15 : 0x22d3ee
-      if (!pulse) particles.spawnBeam(impact.origin, point, true, color)
+      if (!pulse) particles.spawnBeam(impact.origin, point, true, weapon.beamWidthScale, color)
       particles.spawnHitSparks(point, color)
       if (isCrit) state.crits++
       if (impact.visible) state.damage = [...state.damage, {
@@ -109,7 +109,7 @@ export function createEndless(three: ScopedThreejs, scene: ThreeScene, camera: T
       if (!impact.isKill) continue
       state.kills++
       // 多目标命中逐个结算击杀回血，最多回满。
-      state.health = Math.min(MAX_HEALTH, state.health + pickups.healthPerKill)
+      state.health = Math.min(MAX_HEALTH, state.health + 1)
       state.combo++
       comboTime = COMBO_SECONDS
       state.bestCombo = Math.max(state.bestCombo, state.combo)
@@ -157,7 +157,7 @@ export function createEndless(three: ScopedThreejs, scene: ThreeScene, camera: T
     // 掉落计时独立于波次，暂停时两个时钟一起冻结。
     // 体感旋转刚刚更新，先刷新相机逆矩阵再判断光球是否对准。
     camera.updateMatrixWorld()
-    pickups.update(dt, camera, state.barriers, weapon, false)
+    pickups.update(dt, camera, state.barriers, weapon, false, state.charge >= PULSE_COST)
     // 兴趣卡单独按波次控制刷怪，沿用原有的速度与怪物种类成长曲线。
     const wave = endlessWave(elapsed)
     const events = enemies.update(dt, Math.min(1, (wave - 1) / 8), null, wave)
@@ -201,18 +201,19 @@ export function createEndless(three: ScopedThreejs, scene: ThreeScene, camera: T
       // 道具命中只结算一次，不影响对敌命中率。
       if (shot.pickup) {
         const item = pickups.collect(shot.pickup)
-        const { power, spread } = pickups.levels
-        state.barriers += pickups.applyEffect(weapon)
-        state.attack = power * 20
-        state.pellets = 1 + spread * 2
+        const { barriersAdded, fillPulse } = pickups.applyEffect(weapon)
+        state.barriers += barriersAdded
+        if (fillPulse) state.charge = PULSE_COST
+        state.attack = weapon.attackBonus
+        state.pellets = weapon.pelletsPerShot
         particles.spawnHitSparks(shot.pickup.position, parseInt(item.color.slice(1), 16))
         sound('pickup')
       } else state.shots++
       if (shot.sideMisses) {
-        for (const end of shot.sideMisses) particles.spawnBeam(shot.muzzlePos, end, false)
+        for (const end of shot.sideMisses) particles.spawnBeam(shot.muzzlePos, end, false, weapon.beamWidthScale)
       }
       if (shot.impacts.length) state.hits++
-      if (shot.missPoint) particles.spawnBeam(shot.muzzlePos, shot.missPoint, false)
+      if (shot.missPoint) particles.spawnBeam(shot.muzzlePos, shot.missPoint, false, weapon.beamWidthScale)
       resolve(shot.impacts, false)
     }
     particles.updateRifts(dt)

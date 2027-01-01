@@ -1,3 +1,4 @@
+import { BEAM_TIP_RADIUS } from './WeaponSystem';
 import { Rift } from './Rift';
 import * as THREE from 'three';
 import type { QualityLevel } from '../types/game';
@@ -40,6 +41,8 @@ interface PooledShard {
 }
 
 interface ActiveBeam {
+  /** 记录开火时的宽度，消散过程中不受后续拾取影响。 */
+  widthScale: number;
   outerMesh: THREE.Mesh<THREE.CylinderGeometry, THREE.MeshBasicMaterial>;
   innerMesh: THREE.Mesh<THREE.CylinderGeometry, THREE.MeshBasicMaterial>;
   orbMesh: THREE.Mesh<THREE.SphereGeometry, THREE.MeshBasicMaterial>;
@@ -130,7 +133,7 @@ export class ParticleSystem {
 
   // 共享几何体
   // 收窄近端光晕和亮芯，保留枪口环轮廓，减轻透视放大的扇形效果。
-  private readonly beamOuterGeo = new THREE.CylinderGeometry(0.018, 0.026, 1, 8, 1, true);
+  private readonly beamOuterGeo = new THREE.CylinderGeometry(BEAM_TIP_RADIUS, 0.026, 1, 8, 1, true);
   private readonly beamInnerGeo = new THREE.CylinderGeometry(0.006, 0.009, 1, 6, 1, true);
   private readonly boltOrbGeo = new THREE.SphereGeometry(0.085, 8, 6);
   private readonly shockwaveGeo = new THREE.RingGeometry(0.68, 1.0, 32);
@@ -253,7 +256,7 @@ export class ParticleSystem {
   }
 
   /** 高饱和双层霓虹脉冲光束 + 高速飞行能量弹头。 */
-  public spawnBeam(start: THREE.Vector3, end: THREE.Vector3, isHit: boolean, colorHex?: number): void {
+  public spawnBeam(start: THREE.Vector3, end: THREE.Vector3, isHit: boolean, widthScale: number, colorHex?: number): void {
     this.dirVec.subVectors(end, start);
     const length = Math.max(0.2, this.dirVec.length());
     this.midVec.addVectors(start, end).multiplyScalar(0.5);
@@ -284,12 +287,12 @@ export class ParticleSystem {
 
     const outerMesh = new THREE.Mesh(this.beamOuterGeo, outerMat);
     outerMesh.position.copy(this.midVec);
-    outerMesh.scale.set(1, length, 1);
+    outerMesh.scale.set(widthScale, length, widthScale);
     outerMesh.quaternion.setFromUnitVectors(this.upVec, this.dirVec);
 
     const innerMesh = new THREE.Mesh(this.beamInnerGeo, innerMat);
     innerMesh.position.copy(this.midVec);
-    innerMesh.scale.set(1, length, 1);
+    innerMesh.scale.set(widthScale, length, widthScale);
     innerMesh.quaternion.copy(outerMesh.quaternion);
 
     const orbMesh = new THREE.Mesh(this.boltOrbGeo, orbMat);
@@ -297,6 +300,7 @@ export class ParticleSystem {
 
     this.scene.add(outerMesh, innerMesh, orbMesh);
     this.beams.push({
+      widthScale,
       outerMesh,
       innerMesh,
       orbMesh,
@@ -443,13 +447,15 @@ export class ParticleSystem {
       }
       const p = beam.age / beam.lifetime;
       const remain = 1 - p;
+      // 亮芯和外晕按相同比例缩窄，保持原有淡出节奏。
+      const width = remain * beam.widthScale;
       beam.outerMesh.material.opacity = remain * 0.68;
-      beam.outerMesh.scale.x = remain * 1.15;
-      beam.outerMesh.scale.z = remain * 1.15;
+      beam.outerMesh.scale.x = width * 1.15;
+      beam.outerMesh.scale.z = width * 1.15;
 
       beam.innerMesh.material.opacity = remain * 0.94;
-      beam.innerMesh.scale.x = remain;
-      beam.innerMesh.scale.z = remain;
+      beam.innerMesh.scale.x = width;
+      beam.innerMesh.scale.z = width;
 
       // 能量弹头前 70% 时间飞向目标，末段膨胀消散
       const travel = Math.min(1, p / 0.68);

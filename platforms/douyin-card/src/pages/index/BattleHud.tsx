@@ -35,7 +35,7 @@ export function BattleHud({ game, top }: { game: Controls; top: number }) {
           <View className="hud-label">生命 HP {h.barriers > 0 && <Text className="shield-ready">盾 ×{h.barriers}</Text>}</View>
           <View className="health-value" style={{ marginBottom: '5px' }}>{Math.ceil(h.health)}</View>
           <View className="bar-track"><View className="bar-fill health-fill" style={{ width: h.health * 100 / MAX_HEALTH + '%' }} /></View>
-          {h.attack > 0 && <View className="card-power">攻击 +{h.attack}%</View>}
+          {h.attack > 0 && <View className="card-power">攻击 +{h.attack}</View>}
           {h.pellets > 1 && <View className="card-spread">{h.pellets} 发齐射</View>}
           {h.combo > 0 && <View className="combo-meter" style={{ marginTop: '5px' }}>{h.combo} 连杀 · ×{h.multiplier}
             <View className="meter" style={{ width: h.comboRatio * 100 + '%' }} /></View>}

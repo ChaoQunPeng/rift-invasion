@@ -1,5 +1,5 @@
+import { pulsePickup } from './items/Pulse';
 import { ammoPickup } from './items/Ammo';
-import { killHealPickup } from './items/KillHeal';
 import { powerPickup } from './items/Power';
 import { spreadPickup } from './items/Spread';
 import { magPickup } from './items/Magazine';
@@ -14,7 +14,8 @@ export const pickupRegistry = {
   shield: shieldPickup,
   burst: burstPickup,
   ammo: ammoPickup,
-  killHeal: killHealPickup,
+  pulse: pulsePickup,
 };
 
-export const pickupItems = Object.values(pickupRegistry);
+// 多重射击的密集光束遮挡准星，暂时从生成列表排除，第三次保底也随之停用。
+export const pickupItems = Object.values(pickupRegistry).filter(item => item !== pickupRegistry.spread);

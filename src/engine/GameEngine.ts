@@ -397,7 +397,7 @@ export class GameEngine {
         // 生存模式不清场，跨过第 20、40 秒时先停表，保留战场上正在攻击的敌人。
         // 无尽模式持续掉落，只有生存模式沿用定时三选一。
         if (endless) {
-          this.pickups.update(dt, this.cameraController.camera, store.barriers, this.weaponSystem, store.debugNoReload);
+          this.pickups.update(dt, this.cameraController.camera, store.barriers, this.weaponSystem, store.debugNoReload, store.pulseCharge >= PULSE_COST);
           const burstSeconds = this.pickups.seconds;
           const pickupMessage = this.pickups.message;
           if (burstSeconds !== store.burstSeconds || pickupMessage !== store.pickupMessage) {
@@ -541,14 +541,14 @@ export class GameEngine {
   /** 只有中央弹道能拾取，拾取射击不计入对敌命中率。 */
   private collectPickup(target: NonNullable<ShotOutcome['pickup']>): void {
     const item = this.pickups.collect(target);
-    const { power, spread } = this.pickups.levels;
     this.audio.playPickup();
     this.particles.spawnHitSparks(target.position, parseInt(item.color.slice(1), 16));
-    const barriersAdded = this.pickups.applyEffect(this.weaponSystem);
+    const { barriersAdded, fillPulse } = this.pickups.applyEffect(this.weaponSystem);
     useGameStore.setState(s => ({
-      attackStacks: power,
-      spreadStacks: spread,
+      attackBonus: this.weaponSystem.attackBonus,
+      pelletsPerShot: this.weaponSystem.pelletsPerShot,
       barriers: s.barriers + barriersAdded,
+      pulseCharge: fillPulse ? PULSE_COST : s.pulseCharge,
       maxAmmo: this.weaponSystem.getMaxAmmo(),
       burstSeconds: this.pickups.seconds,
       pickupMessage: this.pickups.message,
@@ -563,9 +563,9 @@ export class GameEngine {
     this.sceneManager.muzzleLight.intensity = 4.5;
     if (shot.pickup) this.collectPickup(shot.pickup);
     if (shot.sideMisses) {
-      for (const end of shot.sideMisses) this.particles.spawnBeam(shot.muzzlePos, end, false);
+      for (const end of shot.sideMisses) this.particles.spawnBeam(shot.muzzlePos, end, false, this.weaponSystem.beamWidthScale);
     }
-    if (shot.missPoint) this.particles.spawnBeam(shot.muzzlePos, shot.missPoint, false);
+    if (shot.missPoint) this.particles.spawnBeam(shot.muzzlePos, shot.missPoint, false, this.weaponSystem.beamWidthScale);
     useGameStore.setState(s => ({
       ammo: this.weaponSystem.getAmmo(),
       isReloading: this.weaponSystem.getIsReloading(),
@@ -587,7 +587,7 @@ export class GameEngine {
     for (const hit of impacts) {
       const { enemy, point, isCrit, shieldHit } = hit;
       const beamColor = shieldHit ? 0xf9a8d4 : isCrit ? 0xfacc15 : 0x22d3ee;
-      if (!pulse) this.particles.spawnBeam(hit.origin, point, true, beamColor);
+      if (!pulse) this.particles.spawnBeam(hit.origin, point, true, this.weaponSystem.beamWidthScale, beamColor);
       if (isCrit) crits++;
       if (shieldHit === 'break') shieldBroken = true;
       else if (shieldHit === 'absorb') shieldAbsorbed = true;
@@ -605,8 +605,8 @@ export class GameEngine {
         combo++;
         bestCombo = Math.max(bestCombo, combo);
         if (!pulse) pulseCharge = Math.min(PULSE_COST, pulseCharge + 1);
-        // 枪械和脉冲击杀均可叠加技能与道具回血，共用生命上限。
-        const healing = 5 * store.levels.drain + this.pickups.healthPerKill;
+        // 枪械和脉冲每击杀一只固定回复 1 点，技能每层额外回复 5 点。
+        const healing = 1 + 5 * store.levels.drain;
         this.health = Math.min(MAX_HEALTH, this.health + healing);
       }
       score += Math.round(enemy.config.scoreValue * comboMultiplier(combo));

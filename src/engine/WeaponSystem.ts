@@ -1,8 +1,12 @@
+import { spreadRings } from './pickups/items/Spread';
 import * as THREE from 'three';
 import { MAGAZINE_SIZE } from '../state/GameState';
 import type { Levels } from './Progression';
 import type { Enemy } from './Enemy';
 import type { EnemyManager } from './EnemyManager';
+
+/** 激光目标端的初始外半径，渲染与擦边判定共用世界单位。 */
+export const BEAM_TIP_RADIUS = 0.018;
 
 // 一次开火只扣一发子弹，每个目标单独结算伤害和击杀。
 export interface Impact {
@@ -100,21 +104,50 @@ export class WeaponSystem {
   private readonly hits: THREE.Intersection[] = [];
   private readonly projVec = new THREE.Vector3();
 
-  private readonly sideEnds = Array.from({ length: 4 }, () => new THREE.Vector3());
+  // 满级齐射可能全部落空，每条光束需要独立的终点。
+  private readonly sideEnds = Array.from({
+    length: spreadRings[spreadRings.length - 1].reduce((total, count) => total + count, 0),
+  }, () => new THREE.Vector3());
+  private readonly offsets = this.sideEnds.map(() => new THREE.Vector2());
   private readonly sideAim = new THREE.Vector2();
   private readonly pickupHits: THREE.Intersection[] = [];
   private powerBonus = 0;
-  private spread = 0;
+  private readonly colliderMatrix = new THREE.Matrix4();
+  private readonly colliderScale = new THREE.Vector3();
+
+  /** 攻击加成前 100 点每点增粗 1%，之后减半，+300 时达到三倍。 */
+  public get beamWidthScale() {
+    const bonus = this.powerBonus;
+    return 1 + Math.min(bonus, 100) / 100 + Math.min(200, Math.max(0, bonus - 100)) / 200;
+  }
+  private sideCount = 0;
   public burstActive = false;
 
-  /** 接收本局累计的攻击加成比例。 */
+  /** 两端界面和命中检测共用总发数，包含始终保留的中心主弹。 */
+  public get pelletsPerShot() {
+    return 1 + this.sideCount;
+  }
+
+  /** 两端直接展示已生效的固定加成。 */
+  public get attackBonus() {
+    return this.powerBonus;
+  }
+
+  /** 接收本局累计的攻击点数。 */
   public setPowerBonus(bonus: number) {
     this.powerBonus = bonus;
   }
 
-  /** 每层多重射击在中央弹道两侧各加一条射线。 */
+  /** 只在升级或重开时计算各圈偏移，相邻圈错开半格。 */
   public setSpread(spread: number) {
-    this.spread = spread;
+    this.sideCount = 0;
+    spreadRings[spread].forEach((count, ring) => {
+      const radius = Math.tan(THREE.MathUtils.degToRad(4 * (ring + 1)));
+      for (let i = 0; i < count; i++) {
+        const angle = (i + (ring % 2) * 0.5) * Math.PI * 2 / count;
+        this.offsets[this.sideCount++].set(Math.cos(angle) * radius, Math.sin(angle) * radius);
+      }
+    });
   }
 
   /** 扩容同时补满，取消最后一发触发的自动换弹。 */
@@ -394,6 +427,25 @@ export class WeaponSystem {
     group.translateZ(this.recoilOffset * scale);
   }
 
+  /** 只在本次射线检测中扩展怪物碰撞球，随后恢复原尺寸供暴击判定使用。 */
+  private intersectEnemies(targets: THREE.Mesh[]): void {
+    const extra = BEAM_TIP_RADIUS * (this.beamWidthScale - 1);
+    if (!extra) {
+      this.raycaster.intersectObjects(targets, false, this.hits);
+      return;
+    }
+    for (const target of targets) {
+      const world = target.matrixWorld;
+      this.colliderMatrix.copy(world);
+      // 按世界半径增加相同的擦边宽度，避免大型怪物获得额外倍率。
+      world.scale(this.colliderScale.setScalar(1 + extra / world.getMaxScaleOnAxis()));
+      target.raycast(this.raycaster, this.hits);
+      world.copy(this.colliderMatrix);
+    }
+    // 逐个检测后恢复从近到远的顺序，保证前排遮挡和穿透顺序不变。
+    this.hits.sort((a, b) => a.distance - b.distance);
+  }
+
   /** 找到与准星角距最小的目标边缘，只向内修正少许，保持摄像头朝向不变。 */
   private assistRay(targets: THREE.Mesh[]): void {
     const ray = this.raycaster.ray;
@@ -417,7 +469,7 @@ export class WeaponSystem {
 
     // 按修正后的方向重新检测所有目标，避免穿透前方怪物。
     ray.lookAt(this.assistPoint);
-    this.raycaster.intersectObjects(targets, false, this.hits);
+    this.intersectEnemies(targets);
   }
 
   /** 确认目标后再扣弹，自动瞄准落空时不产生后坐力或开火冷却。 */
@@ -426,7 +478,7 @@ export class WeaponSystem {
     this.raycaster.setFromCamera(CENTER_NDC, this.camera);
     const targets = enemyManager.getRaycastTargets();
     this.hits.length = 0;
-    this.raycaster.intersectObjects(targets, false, this.hits);
+    this.intersectEnemies(targets);
     // 道具光球绘制在最前层，准星直接命中时优先拾取，辅助瞄准不吸附道具。
     this.pickupHits.length = 0;
     // 仅中央射线检测在场光球，按交点距离只拾取最近的一个。
@@ -446,7 +498,7 @@ export class WeaponSystem {
     if (pickup) return { muzzlePos, impacts: [], pickup: pickup.object, missPoint: pickup.point };
     const impacts: Impact[] = [];
     const ray = this.raycaster.ray;
-    const base = 24 * (1 + 0.3 * levels.power + this.powerBonus);
+    const base = 24 * (1 + 0.3 * levels.power) + this.powerBonus;
     const struck = new Set<Enemy>();
     let firstHitPoint: THREE.Vector3 | null = null;
 
@@ -465,22 +517,27 @@ export class WeaponSystem {
       if (struck.size >= 1 + levels.pierce) break;
     }
 
-    // 侧弹间隔 4°，各自结算半伤。主弹落空时仍保留侧弹命中。
-    if (this.spread) {
+    // 外围弹道独立结算半伤。主弹落空时仍保留侧弹命中。
+    if (this.sideCount) {
       const missPoint = firstHitPoint ? undefined : ray.at(32, this.missPoint);
       const sideMisses: THREE.Vector3[] = [];
-      const halfWidth = Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)) * this.camera.aspect;
-      for (let i = -this.spread; i <= this.spread; i++) {
-        if (!i) continue;
-        this.sideAim.set(Math.tan(THREE.MathUtils.degToRad(i * 4)) / halfWidth, 0);
+      // 每枪整体随机旋转一次，按当前视场和宽高比投影到准星周围。
+      const rotation = Math.random() * Math.PI * 2;
+      const scale = 1 / Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2));
+      const cos = Math.cos(rotation) * scale;
+      const sin = Math.sin(rotation) * scale;
+      for (let i = 0; i < this.sideCount; i++) {
+        const { x, y } = this.offsets[i];
+        this.sideAim.set((x * cos - y * sin) / this.camera.aspect, x * sin + y * cos);
         this.raycaster.setFromCamera(this.sideAim, this.camera);
         this.hits.length = 0;
-        this.raycaster.intersectObjects(targets, false, this.hits);
+        this.intersectEnemies(targets);
         const hit = this.hits[0];
         const enemy = hit && enemyManager.getEnemyById(hit.object.userData.enemyId);
         // 同轮前一颗子弹可能已经击杀该目标。
-        if (enemy?.targetable) impacts.push(this.hit(enemy, muzzlePos, hit.point, Math.round(base / 2)));
-        else sideMisses.push(ray.at(32, this.sideEnds[sideMisses.length]));
+        if (enemy?.targetable) {
+          impacts.push(this.hit(enemy, muzzlePos, hit.point, Math.round(base / 2)));
+        } else sideMisses.push(ray.at(32, this.sideEnds[sideMisses.length]));
       }
       return { muzzlePos, impacts, missPoint, sideMisses };
     }

@@ -111,6 +111,7 @@ function Panel({ game }: { game: Controls }) {
       {paused ? <View className="shooting-options" style={pauseLayout.options}>
         {/* 暂时隐藏辅助瞄准开关，战斗仍沿用玩家已保存的设置。 */}
         {/* 虚拟星空模式不提供实景入口。 */}
+        <View className="option" onClick={game.toggleMusic}>背景音乐<Text>{game.musicOn ? '关闭' : '开启'}</Text></View>
         <View className="option" onClick={game.toggleSound}>战斗音效<Text>{game.soundOn ? '关闭' : '开启'}</Text></View>
         {LIVE_CAMERA_ENABLED && <View className="option" onClick={() => game.toggleVideo()}>实景相机<Text>{game.cameraOn ? '关闭' : '开启'}</Text></View>}
       </View> : <>

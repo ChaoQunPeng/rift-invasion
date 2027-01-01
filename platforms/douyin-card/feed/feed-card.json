@@ -5,7 +5,12 @@
   "TemplateType": 5,
   "TemplateStyleType": 6,
   "DataFetchMode": "dynamic",
-  "BgMusicUrl": "https://p9-dy.byteimg.com/obj/7e910003c4819b41823b",
+  "BgMusicUrl": "https://lf-aihub.douyinvod.com/obj/developer/card_7724656964663577384_ext/f3c5f8e1e727.mp3",
+  "BgmConfig": {
+    "auto_play": true,
+    "landing_behavior": "pause",
+    "bgm_ducking_volume": 0.2
+  },
   "CardBackgroundUrl": "https://lf-aihub.douyinpic.com/obj/developer/card_7703969601052379938_ext/ba2ef9c2f076.png",
   "Button": "全屏看精灵",
   "RecommendReasonPrefix": "果冻",

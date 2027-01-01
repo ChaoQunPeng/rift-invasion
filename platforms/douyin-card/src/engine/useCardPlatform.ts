@@ -28,6 +28,8 @@ export function useCardPlatform() {
   const model = useRef<ReturnType<typeof mountWisp>>()
   const [audio] = useState(() => new AudioManager())
   const [soundOn, setSoundOn] = useState(true)
+  // 音乐与射击反馈独立控制，暂停页调整后在继续战斗时生效。
+  const [musicOn, setMusicOn] = useState(true)
   // 本页各局共用音效开关，不修改手机音量。
   function toggleSound() {
     audio.setEnabled(!soundOn)
@@ -141,6 +143,7 @@ export function useCardPlatform() {
   }, [autoStart, visible, failed])
   // 页面隐藏时作废尚未返回的节点查询。
   function stop() {
+    audio.pauseMusic()
     audio.stop()
     inForeground.current = false
     setVisible(false)
@@ -151,10 +154,11 @@ export function useCardPlatform() {
     closeMotion()
     model.current?.pause()
   }
-  // 仅退出页面时释放画布，后台恢复沿用原战局。
+  // 返回推广页时结束战斗音乐并释放播放器，切后台则只暂停以便续播。
   function unload() {
     ready.current = false
     stop()
+    audio.stopMusic()
     audio.dispose()
     model.current?.dispose()
     model.current = undefined
@@ -197,6 +201,20 @@ export function useCardPlatform() {
     restart()
     setAutoStart(false)
   }, [autoStart, mounted, noticeRead])
+  // 首页和战斗共用播放状态，点击开始时不打断音乐，阵亡时让出失败提示。
+  const musicMode = hud.phase === 'dying' || hud.phase === 'result'
+    ? 'stop'
+    : (hud.phase === 'home' || inBattle) && visible && musicOn ? 'play' : 'pause'
+  useEffect(() => {
+    if (musicMode === 'stop') {
+      audio.stopMusic()
+    } else if (musicMode === 'play' && inForeground.current) {
+      audio.playMusic()
+    } else {
+      audio.pauseMusic()
+    }
+  }, [audio, musicMode])
+
   // 普通首页不申请权限，自动开局的安全提示期间不启动战斗和体感。
   useEffect(() => {
     if (hud.phase === 'home' && autoStart && visible && !failed) {
@@ -260,7 +278,8 @@ export function useCardPlatform() {
       model.current?.reset()
       void Taro.showToast({ title: '视角已回正', icon: 'none', duration: 1400 })
     },
-    mounted, soundOn, toggleSound,
+    mounted, soundOn, toggleSound, musicOn,
+    toggleMusic: () => setMusicOn(value => !value),
     pause: () => model.current?.suspend(),
     play: () => model.current?.play(),
     home: () => model.current?.home(),

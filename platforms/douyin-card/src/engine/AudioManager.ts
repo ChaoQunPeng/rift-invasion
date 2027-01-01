@@ -1,3 +1,4 @@
+import orbitUrl from '../assets/orbit'
 import Taro from '@tarojs/taro'
 import type { SoundCue } from './GameEngine'
 
@@ -58,6 +59,38 @@ function renderEffect(layers: Layer[]) {
 export class AudioManager {
   private players = new Map<SoundCue, ReturnType<typeof Taro.createInnerAudioContext>>()
   private enabled = true
+  private music?: ReturnType<typeof Taro.createInnerAudioContext>
+
+  // 推广页由宿主暂停音乐，首页和战斗共用一个在线播放器，保留独立音量和开关。
+  playMusic() {
+    if (!this.music) {
+      const player = Taro.createInnerAudioContext()
+      this.music = player
+      // 在线音源加载失败时释放实例，恢复游戏时重新加载，战斗音效仍可正常播放。
+      player.onError(error => {
+        if (this.music !== player) return
+        console.warn('背景音乐播放失败', orbitUrl, error)
+        this.music = undefined
+        player.destroy()
+        void Taro.showToast({ title: '音乐加载失败，暂停后继续可重试', icon: 'none' })
+      })
+      // 抖音要求先绑定音源，再设置循环和音量。
+      player.src = orbitUrl
+      player.loop = true
+      player.volume = 0.22
+    }
+    this.music.play()
+  }
+
+  // 暂停和切后台保留进度，恢复时接着播放。
+  pauseMusic() {
+    this.music?.pause()
+  }
+
+  // 阵亡、结算或退出页面时结束本次播放。
+  stopMusic() {
+    this.music?.stop()
+  }
 
   // 首次点击开始时准备，重开沿用同一组播放器。
   prepare() {
@@ -98,6 +131,8 @@ export class AudioManager {
 
   // 离开落地页释放所有原生音频实例。
   dispose() {
+    this.music?.destroy()
+    this.music = undefined
     this.players.forEach(player => player.destroy())
     this.players.clear()
   }

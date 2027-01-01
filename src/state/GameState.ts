@@ -95,6 +95,12 @@ const initialCombat = {
   levels: emptyLevels,
   choices: [] as Upgrade[],
   shieldActive: false,
+  // 无尽模式的拾取增益在新局统一重置。
+  barriers: 0,
+  attackStacks: 0,
+  spreadStacks: 0,
+  burstSeconds: 0,
+  pickupMessage: '',
   pulseCharge: 0,
   pulseAt: 0,
   combo: 0,

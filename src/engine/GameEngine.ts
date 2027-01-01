@@ -1,3 +1,4 @@
+import { PickupRenderer } from './pickups/PickupRenderer';
 import { discover, endlessWave } from '../state/GameState';
 import { disposeBugArmor } from './BugArmor';
 import { matchDuration, GAME_DURATION, MAX_HEALTH, useGameStore } from '../state/GameState';
@@ -39,6 +40,7 @@ export class GameEngine {
   private isDisposed = false;
 
   // Match runtime state (synced to Zustand only on changes / throttled)
+  private readonly pickups: PickupRenderer;
   // 过场用时不计入生存时间。
   private deathElapsed = 0;
   private health = MAX_HEALTH;
@@ -63,7 +65,8 @@ export class GameEngine {
 
     this.cameraBg = new CameraBackground();
     this.enemyManager = new EnemyManager(this.sceneManager.scene);
-    this.weaponSystem = new WeaponSystem(this.cameraController.camera);
+    this.pickups = new PickupRenderer(this.sceneManager.scene);
+    this.weaponSystem = new WeaponSystem(this.cameraController.camera, this.pickups.targets);
     this.particles = new ParticleSystem(this.sceneManager.scene);
     this.radarSystem = new RadarSystem();
     this.audio = new AudioManager();
@@ -147,7 +150,7 @@ export class GameEngine {
 
   public setDebugNoReload(enabled: boolean): void {
     useGameStore.getState().setDebugNoReload(enabled);
-    this.weaponSystem.setInfiniteAmmo(enabled);
+    this.weaponSystem.setInfiniteAmmo(enabled || this.pickups.seconds > 0);
     if (enabled) {
       useGameStore.getState().updateHudMetrics({
         ammo: this.weaponSystem.getAmmo(),
@@ -166,6 +169,7 @@ export class GameEngine {
     this.comboRemaining = 0;
 
     this.enemyManager.reset();
+    this.pickups.reset();
     this.weaponSystem.reset(store.violet ? 0xc084fc : store.gold ? 0xfbbf24 : 0x1e1b4b);
     this.weaponSystem.setInfiniteAmmo(store.debugNoReload);
     this.reloadHudAccum = 0;
@@ -231,6 +235,7 @@ export class GameEngine {
   public returnToHome(): void {
     this.weaponSystem.setTriggerHeld(false);
     this.enemyManager.reset();
+    this.pickups.reset();
     this.particles.clear();
     this.cameraBg.stop();
     this.cameraController.orientation.stop();
@@ -305,6 +310,7 @@ export class GameEngine {
     this.cameraController.dispose();
     this.enemyManager.dispose();
     disposeBugArmor();
+    this.pickups.dispose();
     this.weaponSystem.dispose();
     this.particles.dispose();
     this.sceneManager.dispose();
@@ -389,15 +395,26 @@ export class GameEngine {
         const progress = endless ? Math.min(1, (endlessWave(nextSec) - 1) / 8) : 1 - this.timeRemaining / duration;
         const classicTime = store.mode === 'classic' ? duration - this.timeRemaining : null;
         // 生存模式不清场，跨过第 20、40 秒时先停表，保留战场上正在攻击的敌人。
-        if ((endless || store.mode === 'survival') && nextSec !== prevSec &&
+        // 无尽模式持续掉落，只有生存模式沿用定时三选一。
+        if (endless) {
+          this.pickups.update(dt, this.cameraController.camera, store.barriers, this.weaponSystem, store.debugNoReload);
+          const burstSeconds = this.pickups.seconds;
+          const pickupMessage = this.pickups.message;
+          if (burstSeconds !== store.burstSeconds || pickupMessage !== store.pickupMessage) {
+            useGameStore.setState({ burstSeconds, pickupMessage });
+          }
+        }
+        if (store.mode === 'survival' && nextSec !== prevSec &&
             (nextSec === 20 || nextSec === 40)) {
           this.openSupply(false);
           return;
         }
         this.sceneManager.adaptLight(this.cameraBg.lighting(dt), dt, this.cameraBg.isActive());
 
-        // Update enemies
-        const enemyEvents = this.enemyManager.update(dt, progress, classicTime);
+        // 相机局部 +Z 是视线反向，投影到水平面得到绕 Y 轴的转角，避免俯仰改变刷怪高度。
+        const cameraWorld = this.cameraController.camera.matrixWorld.elements;
+        const spawnYaw = Math.atan2(cameraWorld[8], cameraWorld[10]);
+        const enemyEvents = this.enemyManager.update(dt, progress, classicTime, spawnYaw);
         const lord = this.enemyManager.lord;
         if (lord && lord.body.state !== 'spawning') {
           const boss = lord.status();
@@ -427,7 +444,12 @@ export class GameEngine {
         let damage = 0;
         for (const attack of enemyEvents.attacks) {
           this.audio.playEnemyAttack(attack.position);
-          if (useGameStore.getState().shieldActive) {
+          // 同帧多次攻击逐次扣除屏障，其他模式仍使用一次性护盾。
+          const { barriers, shieldActive } = useGameStore.getState();
+          if (barriers > 0) {
+            useGameStore.setState({ barriers: barriers - 1 });
+            this.audio.playShieldHit(true);
+          } else if (shieldActive) {
             useGameStore.setState({ shieldActive: false });
             this.audio.playShieldHit(true);
           } else {
@@ -516,18 +538,39 @@ export class GameEngine {
     }
   }
 
+  /** 只有中央弹道能拾取，拾取射击不计入对敌命中率。 */
+  private collectPickup(target: NonNullable<ShotOutcome['pickup']>): void {
+    const item = this.pickups.collect(target);
+    const { power, spread } = this.pickups.levels;
+    this.audio.playPickup();
+    this.particles.spawnHitSparks(target.position, parseInt(item.color.slice(1), 16));
+    const barriersAdded = this.pickups.applyEffect(this.weaponSystem);
+    useGameStore.setState(s => ({
+      attackStacks: power,
+      spreadStacks: spread,
+      barriers: s.barriers + barriersAdded,
+      maxAmmo: this.weaponSystem.getMaxAmmo(),
+      burstSeconds: this.pickups.seconds,
+      pickupMessage: this.pickups.message,
+    }));
+  }
+
   /** 弹药、后坐力和命中率按开火次数统计，额外弹道不增加射击次数。 */
   private handleShotOutcome(shot: ShotOutcome): void {
     this.audio.playShoot();
     this.cameraController.addRecoil(0.014);
     this.sceneManager.muzzleLight.position.copy(shot.muzzlePos);
     this.sceneManager.muzzleLight.intensity = 4.5;
+    if (shot.pickup) this.collectPickup(shot.pickup);
+    if (shot.sideMisses) {
+      for (const end of shot.sideMisses) this.particles.spawnBeam(shot.muzzlePos, end, false);
+    }
     if (shot.missPoint) this.particles.spawnBeam(shot.muzzlePos, shot.missPoint, false);
     useGameStore.setState(s => ({
       ammo: this.weaponSystem.getAmmo(),
       isReloading: this.weaponSystem.getIsReloading(),
       reloadProgress: this.weaponSystem.getReloadProgress(),
-      shotsFired: s.shotsFired + 1,
+      shotsFired: s.shotsFired + Number(!shot.pickup),
       shotsHit: s.shotsHit + Number(shot.impacts.length > 0),
     }));
     this.resolveImpacts(shot.impacts, false);
@@ -562,7 +605,9 @@ export class GameEngine {
         combo++;
         bestCombo = Math.max(bestCombo, combo);
         if (!pulse) pulseCharge = Math.min(PULSE_COST, pulseCharge + 1);
-        this.health = Math.min(MAX_HEALTH, this.health + 5 * store.levels.drain);
+        // 枪械和脉冲击杀均可叠加技能与道具回血，共用生命上限。
+        const healing = 5 * store.levels.drain + this.pickups.healthPerKill;
+        this.health = Math.min(MAX_HEALTH, this.health + healing);
       }
       score += Math.round(enemy.config.scoreValue * comboMultiplier(combo));
       this.particles.spawnDeathExplosion(enemy.root.position, enemy.burstColor);

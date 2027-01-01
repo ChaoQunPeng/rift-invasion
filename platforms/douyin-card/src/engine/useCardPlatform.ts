@@ -130,17 +130,6 @@ export function useCardPlatform() {
   const ready = useRef(false)
   const generation = useRef(0)
   const [failed, setFailed] = useState(false)
-  // 切回页面或加载失败后重试时，给玩家完整的阅读时间。
-  const [noticeRead, setNoticeRead] = useState(false)
-  useEffect(() => {
-    if (!autoStart) return
-    if (!visible || failed) {
-      setNoticeRead(false)
-      return
-    }
-    const timer = setTimeout(() => setNoticeRead(true), 1500)
-    return () => clearTimeout(timer)
-  }, [autoStart, visible, failed])
   // 页面隐藏时作废尚未返回的节点查询。
   function stop() {
     audio.pauseMusic()
@@ -195,12 +184,12 @@ export function useCardPlatform() {
   }
   // 挂载完成前不允许进入战斗。
   const [mounted, setMounted] = useState(false)
-  // 提示与画布准备完成后直接开局，不依赖取景权限。
+  // 推广页直达时，画布挂载后立即开局；若页面已隐藏，等回到前台再开局。
   useEffect(() => {
-    if (!autoStart || !mounted || !noticeRead || !inForeground.current) return
+    if (!autoStart || !mounted || !visible || !inForeground.current) return
     restart()
     setAutoStart(false)
-  }, [autoStart, mounted, noticeRead])
+  }, [autoStart, mounted, visible])
   // 首页和战斗共用播放状态，点击开始时不打断音乐，阵亡时让出失败提示。
   const musicMode = hud.phase === 'dying' || hud.phase === 'result'
     ? 'stop'
@@ -215,7 +204,7 @@ export function useCardPlatform() {
     }
   }, [audio, musicMode])
 
-  // 普通首页不申请权限，自动开局的安全提示期间不启动战斗和体感。
+  // 普通首页不申请权限，自动开局准备期间不启动战斗和体感。
   useEffect(() => {
     if (hud.phase === 'home' && autoStart && visible && !failed) {
       // 从后台返回或重试画布初始化时，重新挂载已释放的相机。
@@ -226,7 +215,7 @@ export function useCardPlatform() {
       return
     }
     if (inBattle && inForeground.current) {
-      // 提示期间若授权被拒，进入战斗时不重复申请，仍可在暂停页手动开启。
+      // 预览时若授权被拒，进入战斗时不重复申请，仍可在暂停页手动开启。
       if (!previewAttempted.current && wantCamera.current && !cameraOn) enableVideo()
       previewAttempted.current = false
       model.current?.resume()

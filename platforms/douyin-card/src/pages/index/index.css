@@ -14,31 +14,6 @@
 .guard .home-screen, .guard .hud-root, .guard .modal-backdrop { z-index: 20; }
 .guard .modal-backdrop { padding-bottom: calc(18PX + var(--safe-bottom)); }
 .guard .modal-card { max-height: 100%; overflow-y: auto; background-color: rgba(17,25,52,.9); }
-/* 自动开局独立使用紧凑面板，避免继承首页安全提示的通栏布局。 */
-.guard-start-panel {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 8PX;
-  width: 86%;
-  max-width: 252PX;
-  border-radius: 18PX;
-  background: rgba(17, 25, 52, .9);
-  text-align: center;
-  font-size: 13PX;
-  line-height: 1.5;
-  color: #fef08a;
-}
-/* 两行文字使用相同的内容宽度，沿提示框中线对齐。 */
-.guard-start-line {
-  width: 100%;
-  text-align: center;
-}
-.guard-start-title {
-  font-size: 16PX;
-  font-weight: 600;
-  color: #fff;
-}
 /* 首页标题和操作共用纵向流，避免宿主忽略 H5 的计算外边距后按钮置顶。 */
 .guard .home-screen { padding: 0; overflow: hidden; }
 .guard-scroll {
@@ -211,3 +186,11 @@
 .result-enter .result-card { animation: breach-in 400ms both; }
 @keyframes breach-in { from { opacity: 0; } to { opacity: 1; } }
 @keyframes breach-out { from { opacity: 1; } to { opacity: 0; } }
+
+.guard .card-power, .guard .card-spread {
+  margin-top: 3PX;
+  font-size: 11PX;
+  font-weight: 700;
+  color: #ffadad;
+}
+.guard .card-spread { color: #d8b4fe; }

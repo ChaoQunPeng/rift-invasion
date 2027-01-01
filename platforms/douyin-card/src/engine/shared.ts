@@ -2822,6 +2822,466 @@ export function createCombat(THREE: ScopedThreejs) {
     }
   }
 
+// pickups/PickupTypes.ts
+  /** 两端的生命状态各自维护，拾取时只回传本次新增的屏障次数。 */
+  interface PickupEffect {
+    weapon: WeaponSystem;
+    level: number;
+    barriersAdded: number;
+  }
+
+  /** 注册表只存静态定义，层数、出现记录及剩余时间由每局独立持有。 */
+  interface PickupDefinition {
+    name: string;
+    detail: string;
+    color: string;
+    icon: string;
+    weight: number;
+    max: number;
+    guaranteedAt?: number;
+    currentLevel?(barriers: number): number;
+    /** 按生成次数限制，错过光球也不会再次出现。 */
+    oncePerRun?: boolean;
+    /** 被动道具只记录层数，无需立即结算。 */
+    apply?(effect: PickupEffect): void;
+    timed?: {
+      duration: number;
+      expire(weapon: WeaponSystem, debugNoReload: boolean): void;
+    };
+  }
+
+// pickups/items/Ammo.ts
+  const ammoPickup: PickupDefinition = {
+    name: '弹药补给', detail: '立即补满弹匣', color: '#49e6da', weight: 20, max: Infinity,
+    // 弹药箱中间绘制补给十字，区别于扩容的双弹图标。
+    icon: `
+        float boxEdge = abs(max(q.x - .36, abs(q.y) - .29));
+        return min(boxEdge, min(lineDist(q, vec2(0.), vec2(.15,0.)),
+                                lineDist(q, vec2(0.,-.14), vec2(0.,.14))));`,
+    /** 按当前扩容后的上限补给，不改变容量。 */
+    apply({ weapon }) {
+      weapon.refillMagazine();
+    },
+  };
+
+// pickups/items/KillHeal.ts
+  /** 拾取后由击杀结算读取层数，每层回复 1 点生命。 */
+  const killHealPickup: PickupDefinition = {
+    name: '击杀回血', detail: '本局每击杀一只回复 1 点生命', color: '#6ff58c',
+    weight: 40, max: 1, oncePerRun: true,
+    // 左右镜像的圆弧和斜线组成心形。
+    icon: `
+        float arc = abs(length(q - vec2(.18,.12)) - .2);
+        return min(max(arc, -.02 - q.y), lineDist(q, vec2(.32,-.02), vec2(0.,-.35)));`,
+  };
+
+// pickups/items/Power.ts
+  const powerPickup: PickupDefinition = {
+    name: '攻击强化', detail: '攻击 +20%', color: '#ff7586', weight: 20, max: 10,
+    icon: `
+        return min(lineDist(q, vec2(0.,.36), vec2(.3,.1)),
+                   lineDist(q, vec2(0.,.04), vec2(.3,-.22)));`,
+    /** 每层按基础伤害增加 20%，各层相加。 */
+    apply({ weapon, level }) {
+      weapon.setPowerBonus(level * 0.2);
+    },
+  };
+
+// pickups/items/Spread.ts
+  const spreadPickup: PickupDefinition = {
+    name: '多重射击', detail: '弹道 +2', color: '#d298ff', weight: 20, max: 2,
+    icon: `
+        return min(lineDist(q, vec2(0.,-.25), vec2(0.,.36)),
+                   lineDist(q, vec2(.14,-.25), vec2(.35,.21)));`,
+    // 前两次未出现时第三次保底，错过也计为出现。
+    guaranteedAt: 3,
+    /** 每层增加左右各一条弹道。 */
+    apply({ weapon, level }) {
+      weapon.setSpread(level);
+    },
+  };
+
+// pickups/items/Magazine.ts
+  const magPickup: PickupDefinition = {
+    name: '弹匣扩容', detail: '容量 +10', color: '#65ceff', weight: 20, max: 7,
+    icon: `
+        float ammo = min(lineDist(q, vec2(.11,-.18), vec2(.11,.27)),
+                         lineDist(q, vec2(.33,-.18), vec2(.33,.19)));
+        return min(ammo, lineDist(q, vec2(0.,-.33), vec2(.34,-.33)));`,
+    /** 扩容后立即补满并取消自动换弹。 */
+    apply({ weapon }) {
+      weapon.expandMagazine(10);
+    },
+  };
+
+// pickups/items/Shield.ts
+  const shieldPickup: PickupDefinition = {
+    name: '能量屏障', detail: '抵挡 1 次', color: '#ffe375', weight: 20, max: 5,
+    icon: `
+        float rim = min(lineDist(q, vec2(0.,.37), vec2(.32,.25)),
+                        lineDist(q, vec2(.32,.25), vec2(.28,-.14)));
+        return min(rim, lineDist(q, vec2(.28,-.14), vec2(0.,-.39)));`,
+    /** 受击会消耗屏障，抽取前以当前剩余次数为准。 */
+    currentLevel(barriers) { return barriers; },
+    /** 同帧可能先受击再拾取，只给最新的生命状态追加一次。 */
+    apply(effect) {
+      effect.barriersAdded = 1;
+    },
+  };
+
+// pickups/items/Burst.ts
+  const burstPickup: PickupDefinition = {
+    name: '无限火力', detail: '持续 10 秒', color: '#ffac55', weight: 20, max: Infinity,
+    icon: `
+        return abs(length(q - vec2(.2,0.)) - .19);`,
+    /** 拾取和刷新都补满弹匣，并点亮枪身。 */
+    apply({ weapon }) {
+      weapon.burstActive = true;
+      weapon.setInfiniteAmmo(true);
+    },
+    timed: {
+      duration: 10,
+      /** 结束时恢复当前调试设置，兴趣卡始终传入 false。 */
+      expire(weapon, debugNoReload) {
+        weapon.burstActive = false;
+        weapon.setInfiniteAmmo(debugNoReload);
+      },
+    },
+  };
+
+// pickups/registry.ts
+  /** 按原抽取顺序注册，同时决定共享着色器中的图标编号。 */
+  const pickupRegistry = {
+    power: powerPickup,
+    spread: spreadPickup,
+    mag: magPickup,
+    shield: shieldPickup,
+    burst: burstPickup,
+    ammo: ammoPickup,
+    killHeal: killHealPickup,
+  };
+
+  const pickupItems = Object.values(pickupRegistry);
+
+// pickups/PickupManager.ts
+  /** 每个战斗实例单独创建记录，重开时统一清空。 */
+  function createPickupSlots() {
+    return pickupItems.map((item, mark) => ({
+      item, mark, level: 0, pending: 0, remaining: 0, offered: false,
+    }));
+  }
+
+  /** 单个圆盘的表现与生命周期，升级层数由同类道具共享。 */
+  interface PickupBall {
+    label: CardTypes.Object3D;
+    slot: ReturnType<typeof createPickupSlots>[number];
+    baseY: number;
+    life: number;
+    opacity: number;
+    hint: string;
+    caption: string;
+  }
+
+  /** 五个光球共享抽取与升级记录，各自保留位置、类型和寿命。 */
+  class PickupManager {
+    /** 武器只检测仍在场的圆盘，按生成顺序保留相同距离的命中优先级。 */
+    readonly targets: CardTypes.Object3D[] = [];
+    private readonly localPosition = new THREE.Vector3();
+    private readonly slots = createPickupSlots();
+    protected readonly balls: PickupBall[];
+    protected readonly lifetime = 5;
+
+    /** 预分配光球记录，场上物体只在开局时创建一次。 */
+    constructor(protected readonly labels: CardTypes.Object3D[]) {
+      this.balls = labels.map(label => {
+        label.visible = false;
+        return { label, slot: this.slots[0], baseY: 0, life: 0, opacity: 1, hint: '', caption: '' };
+      });
+    }
+
+    // HUD 每帧读取倒计时，初始化时定位一次，重开时原地清空记录。
+    private readonly burstSlot = this.slots.find(slot => slot.item === pickupRegistry.burst)!;
+    private readonly killHealSlot = this.slots.find(slot => slot.item === pickupRegistry.killHeal)!;
+    private current = this.slots[0];
+    private next = 0.5;
+    private count = 0;
+    private notice = 0;
+
+    /** 新局清除保底记录、临时增益和上局遗留道具。 */
+    reset() {
+      for (const ball of this.balls) ball.label.visible = false;
+      this.targets.length = 0;
+      this.count = this.notice = 0;
+      this.next = 0.5;
+      for (const slot of this.slots) {
+        slot.level = slot.pending = slot.remaining = 0;
+        slot.offered = false;
+      }
+      this.current = this.slots[0];
+    }
+
+    /** 只在战斗推进时计时，屏障按剩余次数重新进入掉落池。 */
+    update(dt: number, camera: CardTypes.PerspectiveCamera, shields: number, weapon: WeaponSystem, debugNoReload: boolean) {
+      for (const slot of this.slots) {
+        const { currentLevel, timed } = slot.item;
+        if (currentLevel) slot.level = currentLevel(shields);
+        if (timed && slot.remaining > 0) {
+          slot.remaining = Math.max(0, slot.remaining - dt);
+          if (slot.remaining === 0) timed.expire(weapon, debugNoReload);
+        }
+      }
+      this.notice = Math.max(0, this.notice - dt);
+      for (const ball of this.balls) {
+        if (!ball.label.visible) continue;
+        ball.life -= dt;
+        if (ball.life <= 0) this.remove(ball);
+      }
+      this.next -= dt;
+      if (this.next <= 0 && this.targets.length < this.balls.length) this.spawn(camera);
+      for (const ball of this.balls) {
+        if (!ball.label.visible) continue;
+        ball.label.quaternion.copy(camera.quaternion);
+        ball.label.position.y = ball.baseY + Math.sin(ball.life * 2.4) * 0.12;
+        ball.opacity = ball.life < 1 ? 0.72 + 0.28 * Math.cos(ball.life * 12) : 1;
+        ball.label.updateMatrixWorld();
+      }
+    }
+
+    /** 过期或命中时立即退出射线检测，并释放预留的升级次数。 */
+    private remove(ball: PickupBall) {
+      ball.label.visible = false;
+      ball.slot.pending--;
+      this.targets.splice(this.targets.indexOf(ball.label), 1);
+    }
+
+    /** 从左右两列、每列上中下三个候选点中选净空最大的一个，把已有光球投影到同一深度后比较。 */
+    private place(label: CardTypes.Object3D, camera: CardTypes.PerspectiveCamera) {
+      const halfHeight = 8 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+      const unit = halfHeight * Math.min(camera.aspect, 1);
+      label.scale.set(unit * 0.42, unit * 0.42, 1);
+      const start = Math.floor(Math.random() * 6);
+      let best = -Infinity;
+      for (let i = 0; i < 6; i++) {
+        const corner = (start + i) % 6;
+        const x = (corner % 2 ? 1 : -1) * unit * 0.46;
+        const y = (1 - Math.floor(corner / 2)) * halfHeight * 0.5;
+        let clearance = Infinity;
+        for (const other of this.targets) {
+          const v = this.localPosition.copy(other.position).applyMatrix4(camera.matrixWorldInverse);
+          if (v.z >= 0) continue;
+          const scale = -8 / v.z;
+          const gap = Math.hypot(x - v.x * scale, y - v.y * scale) - other.scale.x * scale * 0.5;
+          clearance = Math.min(clearance, gap);
+        }
+        if (clearance > best) {
+          best = clearance;
+          label.position.set(x, y, -8);
+        }
+      }
+      camera.localToWorld(label.position);
+    }
+
+    /** 在场同类光球预留层数，避免多个光球同时拾取后超过上限。 */
+    private spawn(camera: CardTypes.PerspectiveCamera) {
+      const pool = this.slots.filter(slot =>
+        !(slot.item.oncePerRun && slot.offered) && slot.level + slot.pending < slot.item.max
+      );
+      let roll = Math.random() * pool.reduce((sum, slot) => sum + slot.item.weight, 0);
+      this.count++;
+      const guaranteed = pool.find(slot => !slot.offered && slot.item.guaranteedAt === this.count);
+      const slot = guaranteed ?? pool.find(slot => (roll -= slot.item.weight) < 0)!;
+      slot.offered = true;
+      slot.pending++;
+      const ball = this.balls.find(entry => !entry.label.visible)!;
+      ball.slot = slot;
+      ball.life = this.lifetime;
+      ball.hint = slot.item.name + ' · 瞄准光球射击';
+      ball.caption = slot.item.name + ' · ' + slot.item.detail + ' · 射击拾取';
+      this.place(ball.label, camera);
+      ball.baseY = ball.label.position.y;
+      ball.label.visible = true;
+      this.targets.push(ball.label);
+      // 满场时等待空位，实际生成后再开始下一轮计时。
+      this.next = 1.5 + Math.random() * 0.5;
+    }
+
+    /** 只结算中央射线命中的光球，其他光球继续计时。 */
+    collect(target: CardTypes.Object3D) {
+      const ball = this.balls[this.labels.indexOf(target)];
+      this.remove(ball);
+      this.current = ball.slot;
+      this.notice = 1.6;
+      const slot = this.current;
+      if (slot.item.timed) slot.remaining = slot.item.timed.duration;
+      else slot.level++;
+      return slot.item;
+    }
+
+    /** 在各端原有的音效、粒子与状态同步之间结算本次效果。 */
+    applyEffect(weapon: WeaponSystem) {
+      const effect: PickupEffect = { weapon, level: this.current.level, barriersAdded: 0 };
+      this.current.item.apply?.(effect);
+      return effect.barriersAdded;
+    }
+
+    /** 两端 HUD 按各自的格式展示同一份层数和倒计时。 */
+    get levels() {
+      return {
+        power: this.slots.find(slot => slot.item === pickupRegistry.power)!.level,
+        spread: this.slots.find(slot => slot.item === pickupRegistry.spread)!.level,
+      };
+    }
+
+    /** 生成时只标记出现，实际拾取后才开始回血。 */
+    get healthPerKill() {
+      return this.killHealSlot.level;
+    }
+
+    get seconds() {
+      return Math.ceil(this.burstSlot.remaining);
+    }
+
+    get message() {
+      const { name, detail } = this.current.item;
+      return this.notice > 0 ? name + ' · ' + detail : '';
+    }
+  }
+
+// pickups/PickupRenderer.ts
+  // 各道具提供自己的图标距离函数体，所有图标仍共用一个着色器。
+  const badgeIcons = pickupItems.map(({ icon }, index) =>
+    index === pickupItems.length - 1 ? icon : `if (mark < ${index + 0.5}) {${icon}
+      }`
+  ).join('\n    ');
+  const badgeFragment = `
+    varying vec2 p;
+    uniform vec3 tint;
+    uniform float mark, clockTime, alpha, focus;
+
+    // 胶囊线段用于绘制箭头、弹药和盾牌。
+    float lineDist(vec2 q, vec2 a, vec2 b) {
+      vec2 v = b - a;
+      return length(q - a - v * clamp(dot(q - a, v) / dot(v,v), 0., 1.));
+    }
+    float symbolDist(vec2 q) {
+      q.x = abs(q.x);
+      ${badgeIcons}
+    }
+    void main() {
+      float r = length(p);
+      float a = atan(p.y, p.x) + clockTime * .95;
+      float pulse = .5 + .5 * sin(clockTime * 4.);
+      float edge = .62 + .035 * focus;
+      float ring = 1. - smoothstep(.018,.05,abs(r-edge));
+      float arc = (1. - smoothstep(.022,.052,abs(r-.83))) * smoothstep(-.3,.1,cos(3.*a));
+      float glow = exp(-7.*abs(r-edge));
+      float symbol = 1. - smoothstep(.053,.083,symbolDist(p));
+      vec3 glass = vec3(.025,.05,.12) + tint * (.2 + .4 * glow + .14 * p.y);
+      float shine = 1. - smoothstep(.02,.32,length(p-vec2(-.24,.36)));
+      vec3 c = mix(glass,tint,smoothstep(edge-.02,edge,r)) + shine*.25;
+      c += ring * .62 + arc * (.28 + focus) + focus * .16;
+      c = mix(c,vec3(1.),symbol);
+      float opacity = max(1.-smoothstep(edge,edge+.04,r),max(arc,glow*(.55+.3*pulse)));
+      gl_FragColor = vec4(c,alpha*opacity*(1.-smoothstep(.91,1.,r)));
+    }
+  `;
+
+  /** 两端都在战斗画布绘制圆形徽章，碰撞、发光和移动共用同一变换。 */
+  class PickupRenderer extends PickupManager {
+    private readonly disk: CardTypes.RingGeometry;
+    private readonly materials: CardTypes.ShaderMaterial[];
+    private readonly local = new THREE.Vector3();
+    private prompt = '';
+
+    /** 五个圆盘复用几何体和着色器程序，各自维护颜色、闪烁和高亮。 */
+    constructor(scene: CardTypes.Scene) {
+      const disk = new THREE.RingGeometry(0, .5, 40);
+      const materials = Array.from({ length: 5 }, () => new THREE.ShaderMaterial({
+        transparent: true, depthWrite: false, depthTest: false,
+        uniforms: {
+          tint: { value: new THREE.Color() }, mark: { value: 0 },
+          clockTime: { value: 0 }, alpha: { value: 1 }, focus: { value: 0 },
+        },
+        vertexShader: `
+          varying vec2 p;
+          void main() {
+            p = position.xy * 2.;
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.);
+          }
+        `,
+        fragmentShader: badgeFragment,
+      }));
+      const labels = materials.map(material => {
+        const badge = new THREE.Mesh(disk, material);
+        badge.renderOrder = 1000;
+        scene.add(badge);
+        return badge;
+      });
+      super(labels);
+      this.disk = disk;
+      this.materials = materials;
+    }
+
+    /** 重开时清除上局的瞄准提示。 */
+    override reset() {
+      super.reset();
+      this.prompt = '';
+    }
+
+    /** 准星重叠时优先高亮最近的圆盘，未瞄准时提示最靠近准星的可见光球。 */
+    override update(dt: number, camera: CardTypes.PerspectiveCamera, shields: number, weapon: WeaponSystem, debugNoReload: boolean) {
+      super.update(dt, camera, shields, weapon, debugNoReload);
+      this.prompt = '';
+      let focused = -1;
+      let depth = Infinity;
+      let nearest = Infinity;
+      for (const label of this.targets) {
+        const index = this.labels.indexOf(label);
+        const ball = this.balls[index];
+        const v = this.local.copy(label.position).applyMatrix4(camera.matrixWorldInverse);
+        if (v.z >= 0) continue;
+        const radius = label.scale.x * .5;
+        if (v.x * v.x + v.y * v.y <= radius * radius && -v.z < depth) {
+          focused = index;
+          depth = -v.z;
+        }
+        const x = v.x * camera.projectionMatrix.elements[0] / -v.z;
+        const y = v.y * camera.projectionMatrix.elements[5] / -v.z;
+        const distance = x * x + y * y;
+        if (Math.abs(x) < 1 && Math.abs(y) < 1 && distance < nearest) {
+          nearest = distance;
+          this.prompt = ball.hint;
+        }
+      }
+      if (focused >= 0) this.prompt = this.balls[focused].caption;
+      for (let i = 0; i < this.balls.length; i++) {
+        const ball = this.balls[i];
+        if (!ball.label.visible) continue;
+        const u = this.materials[i].uniforms;
+        if (ball.life === this.lifetime) {
+          u.tint.value.set(ball.slot.item.color);
+          u.mark.value = ball.slot.mark;
+          u.focus.value = 0;
+        }
+        u.clockTime.value += dt;
+        u.alpha.value = ball.opacity;
+        u.focus.value += (Number(i === focused) - u.focus.value) * Math.min(1, dt * 18);
+      }
+    }
+
+    /** 命中反馈优先，结束后恢复当前瞄准提示。 */
+    override get message() {
+      return super.message || this.prompt;
+    }
+
+    /** 移除所有碰撞圆盘，共用几何体只释放一次。 */
+    dispose() {
+      for (const ball of this.balls) ball.label.removeFromParent();
+      for (const material of this.materials) material.dispose();
+      this.disk.dispose();
+    }
+  }
+
 // WeaponSystem.ts
   // 一次开火只扣一发子弹，每个目标单独结算伤害和击杀。
   interface Impact {
@@ -2841,6 +3301,8 @@ export function createCombat(THREE: ScopedThreejs) {
     muzzlePos: CardTypes.Vector3;
     impacts: Impact[];
     missPoint?: CardTypes.Vector3;
+    pickup?: CardTypes.Object3D;
+    sideMisses?: CardTypes.Vector3[];
   }
 
   interface WeaponLayout {
@@ -2917,7 +3379,37 @@ export function createCombat(THREE: ScopedThreejs) {
     private readonly hits: CardTypes.Intersection[] = [];
     private readonly projVec = new THREE.Vector3();
 
-    constructor(camera: CardTypes.PerspectiveCamera) {
+    private readonly sideEnds = Array.from({ length: 4 }, () => new THREE.Vector3());
+    private readonly sideAim = new THREE.Vector2();
+    private readonly pickupHits: CardTypes.Intersection[] = [];
+    private powerBonus = 0;
+    private spread = 0;
+    public burstActive = false;
+
+    /** 接收本局累计的攻击加成比例。 */
+    public setPowerBonus(bonus: number) {
+      this.powerBonus = bonus;
+    }
+
+    /** 每层多重射击在中央弹道两侧各加一条射线。 */
+    public setSpread(spread: number) {
+      this.spread = spread;
+    }
+
+    /** 扩容同时补满，取消最后一发触发的自动换弹。 */
+    public expandMagazine(amount: number) {
+      this.maxAmmo += amount;
+      this.refillMagazine();
+    }
+
+    /** 补满当前弹匣，并取消最后一发可能触发的自动换弹。 */
+    public refillMagazine() {
+      this.ammo = this.maxAmmo;
+      this.isReloading = false;
+      this.reloadTimer = 0;
+    }
+
+    constructor(camera: CardTypes.PerspectiveCamera, private readonly pickupTargets: CardTypes.Object3D[] = []) {
       this.camera = camera;
       this.weaponGroup = new THREE.Group();
       // Positioned at lower-right foreground of camera view
@@ -3024,11 +3516,7 @@ export function createCombat(THREE: ScopedThreejs) {
 
     public setInfiniteAmmo(enabled: boolean): void {
       this.infiniteAmmo = enabled;
-      if (enabled) {
-        this.isReloading = false;
-        this.reloadTimer = 0;
-        this.ammo = this.maxAmmo;
-      }
+      if (enabled) this.refillMagazine();
     }
 
     public setTriggerHeld(held: boolean): void {
@@ -3044,6 +3532,9 @@ export function createCombat(THREE: ScopedThreejs) {
 
     /** 开局装备脉冲步枪和已解锁涂装，局内强化独立计算。 */
     public reset(color: number): void {
+      this.setPowerBonus(0);
+      this.setSpread(0);
+      this.burstActive = false;
       this.maxAmmo = MAGAZINE_SIZE;
       this.bodyMat.color.setHex(color);
       this.ammo = this.maxAmmo;
@@ -3108,8 +3599,11 @@ export function createCombat(THREE: ScopedThreejs) {
         flashMat.opacity = 0;
       }
 
-      // Pulse weapon rail color when reloading or low ammo
-      if (this.isReloading) {
+      // 无限火力期间枪身显示橙色能量。
+      if (this.burstActive) {
+        this.energyRailMat.emissive.setHex(0xff8800);
+        this.energyRailMat.emissiveIntensity = 2;
+      } else if (this.isReloading) {
         this.energyRailMat.emissive.setHex(0xc084fc);
         this.energyRailMat.emissiveIntensity = 1.3 + Math.sin(this.idleTime * 16) * 0.7;
       } else if (this.ammo <= this.maxAmmo * 0.2) {
@@ -3212,7 +3706,12 @@ export function createCombat(THREE: ScopedThreejs) {
       const targets = enemyManager.getRaycastTargets();
       this.hits.length = 0;
       this.raycaster.intersectObjects(targets, false, this.hits);
-      if (mode === 'auto' && !this.hits.length) return null;
+      // 道具光球绘制在最前层，准星直接命中时优先拾取，辅助瞄准不吸附道具。
+      this.pickupHits.length = 0;
+      // 仅中央射线检测在场光球，按交点距离只拾取最近的一个。
+      if (this.pickupTargets.length) this.raycaster.intersectObjects(this.pickupTargets, false, this.pickupHits);
+      const pickup = this.pickupHits[0];
+      if (mode === 'auto' && !this.hits.length && !pickup) return null;
       const assisted = mode === 'assisted' && !this.hits.length;
       if (assisted) this.assistRay(targets);
 
@@ -3223,9 +3722,10 @@ export function createCombat(THREE: ScopedThreejs) {
       this.muzzleAnchor.getWorldPosition(this.muzzleWorld);
 
       const muzzlePos = this.muzzleWorld.clone();
+      if (pickup) return { muzzlePos, impacts: [], pickup: pickup.object, missPoint: pickup.point };
       const impacts: Impact[] = [];
       const ray = this.raycaster.ray;
-      const base = 24 * (1 + 0.3 * levels.power);
+      const base = 24 * (1 + 0.3 * levels.power + this.powerBonus);
       const struck = new Set<Enemy>();
       let firstHitPoint: CardTypes.Vector3 | null = null;
 
@@ -3242,6 +3742,26 @@ export function createCombat(THREE: ScopedThreejs) {
         if (!firstHitPoint) firstHitPoint = hit.point;
         struck.add(enemy);
         if (struck.size >= 1 + levels.pierce) break;
+      }
+
+      // 侧弹间隔 4°，各自结算半伤。主弹落空时仍保留侧弹命中。
+      if (this.spread) {
+        const missPoint = firstHitPoint ? undefined : ray.at(32, this.missPoint);
+        const sideMisses: CardTypes.Vector3[] = [];
+        const halfWidth = Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)) * this.camera.aspect;
+        for (let i = -this.spread; i <= this.spread; i++) {
+          if (!i) continue;
+          this.sideAim.set(Math.tan(THREE.MathUtils.degToRad(i * 4)) / halfWidth, 0);
+          this.raycaster.setFromCamera(this.sideAim, this.camera);
+          this.hits.length = 0;
+          this.raycaster.intersectObjects(targets, false, this.hits);
+          const hit = this.hits[0];
+          const enemy = hit && enemyManager.getEnemyById(hit.object.userData.enemyId);
+          // 同轮前一颗子弹可能已经击杀该目标。
+          if (enemy?.targetable) impacts.push(this.hit(enemy, muzzlePos, hit.point, Math.round(base / 2)));
+          else sideMisses.push(ray.at(32, this.sideEnds[sideMisses.length]));
+        }
+        return { muzzlePos, impacts, missPoint, sideMisses };
       }
 
       if (!firstHitPoint) return { muzzlePos, impacts, missPoint: ray.at(32, this.missPoint) };
@@ -3431,5 +3951,5 @@ export function createCombat(THREE: ScopedThreejs) {
       return { blips, indicators };
     }
   }
-  return { EnemyManager, WeaponSystem, ParticleSystem, RadarSystem, emptyLevels, disposeBugArmor }
+  return { EnemyManager, PickupRenderer, WeaponSystem, ParticleSystem, RadarSystem, emptyLevels, disposeBugArmor }
 }

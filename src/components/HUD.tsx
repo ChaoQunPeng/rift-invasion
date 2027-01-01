@@ -56,7 +56,13 @@ export const HUD: React.FC<HUDProps> = ({
   const screenShakeSeq = useGameStore((s) => s.screenShakeSeq);
   const recalibratedAt = useGameStore((s) => s.recalibratedAt);
   const controlMode = useGameStore((s) => s.controlMode);
-  const debugNoReload = useGameStore((s) => s.debugNoReload);
+  // 临时火力与调试免换弹共用弹药显示，倒计时只属于拾取效果。
+  const burstSeconds = useGameStore(s => s.burstSeconds);
+  const unlimitedAmmo = useGameStore(s => s.debugNoReload) || burstSeconds > 0;
+  const barriers = useGameStore(s => s.barriers);
+  const attackStacks = useGameStore(s => s.attackStacks);
+  const spreadStacks = useGameStore(s => s.spreadStacks);
+  const pickupMessage = useGameStore(s => s.pickupMessage);
   const aimAssist = useGameStore((s) => s.aimAssist);
   const cameraError = useGameStore((s) => s.cameraError);
   const orientationError = useGameStore((s) => s.orientationError);
@@ -152,15 +158,22 @@ export const HUD: React.FC<HUDProps> = ({
         })}
       </div>
 
+      {pickupMessage && <div className="pickup-notice">{pickupMessage}</div>}
       {/* Top HUD bar */}
       <div className="hud-top">
         {/* Top-left: Health */}
         <div className={`hud-panel health-panel ${isLowHealth ? 'danger' : ''}`}>
-          <div className="hud-label">生命 HP {shieldActive && <b className="shield-ready">盾 ×1</b>}</div>
+          <div className="hud-label">生命 HP {(shieldActive || barriers > 0) && <b className="shield-ready">盾 ×{barriers || 1}</b>}</div>
           <div className="health-value">{Math.ceil(health)}</div>
           <div className="bar-track">
             <div className="bar-fill health-fill" style={{ width: `${healthPct}%` }} />
           </div>
+          {endless && (attackStacks > 0 || spreadStacks > 0) && (
+            <div className="pickup-stats">
+              {attackStacks > 0 && <span>攻击 +{attackStacks * 20}%</span>}
+              {spreadStacks > 0 && <span>{1 + spreadStacks * 2} 发齐射</span>}
+            </div>
+          )}
           {combo > 0 && (
             <div className="combo-meter">
               {combo} 连杀 · ×{comboMultiplier(combo)}
@@ -376,14 +389,14 @@ export const HUD: React.FC<HUDProps> = ({
 
         {/* Bottom-right: Integrated Weapon Status & Reload Dock */}
         <div
-          className={`weapon-dock ${!debugNoReload && ammo <= maxAmmo * 0.2 && !isReloading ? 'low-ammo' : ''} ${isReloading ? 'reloading' : ''}`}
+          className={`weapon-dock ${!unlimitedAmmo && ammo <= maxAmmo * 0.2 && !isReloading ? 'low-ammo' : ''} ${isReloading ? 'reloading' : ''}`}
         >
           <div className="weapon-status">
             <div className="ammo-nums">
-              <span className={`ammo-current ${!debugNoReload && ammo <= maxAmmo * 0.2 ? 'low' : ''}`}>
-                {debugNoReload ? '∞' : isReloading ? '--' : ammo}
+              <span className={`ammo-current ${!unlimitedAmmo && ammo <= maxAmmo * 0.2 ? 'low' : ''}`}>
+                {unlimitedAmmo ? '∞' : isReloading ? '--' : ammo}
               </span>
-              {!debugNoReload && (
+              {!unlimitedAmmo && (
                 <>
                   <span className="ammo-sep">/</span>
                   <span className="ammo-max">{maxAmmo}</span>
@@ -394,12 +407,12 @@ export const HUD: React.FC<HUDProps> = ({
               <div
                 className={`bar-fill ammo-fill ${isReloading ? 'reloading' : ''}`}
                 style={{
-                  width: `${debugNoReload ? 100 : isReloading ? reloadProgress * 100 : ammoPct}%`,
+                  width: `${unlimitedAmmo ? 100 : isReloading ? reloadProgress * 100 : ammoPct}%`,
                 }}
               />
             </div>
             <div className="ammo-hint">
-              {debugNoReload
+              {burstSeconds > 0 ? <b className="burst-time">无限火力 {burstSeconds}s</b> : unlimitedAmmo
                 ? '无限弹药'
                 : isReloading
                   ? `充能 ${Math.round(reloadProgress * 100)}%`
@@ -409,8 +422,8 @@ export const HUD: React.FC<HUDProps> = ({
 
           <button
             type="button"
-            className={`reload-btn ${!debugNoReload && !isReloading && ammo < maxAmmo ? 'ready' : ''}`}
-            disabled={debugNoReload || isReloading || ammo >= maxAmmo}
+            className={`reload-btn ${!unlimitedAmmo && !isReloading && ammo < maxAmmo ? 'ready' : ''}`}
+            disabled={unlimitedAmmo || isReloading || ammo >= maxAmmo}
             onPointerDown={(e) => {
               e.stopPropagation();
               onReload();
@@ -418,7 +431,7 @@ export const HUD: React.FC<HUDProps> = ({
           >
             <span className="reload-key">{controlMode === 'desktop' ? 'R' : '↻'}</span>
             <span className="reload-text">
-              {debugNoReload ? '免换弹' : isReloading ? '充能中' : '换弹'}
+              {unlimitedAmmo ? '免换弹' : isReloading ? '充能中' : '换弹'}
             </span>
           </button>
         </div>

@@ -10,18 +10,9 @@ import './index.css'
 
 type Controls = ReturnType<typeof useCardPlatform>
 
-// 自动开局时先展示安全提示，进入战斗后才开启体感。
+// 普通入口展示首页，推广页直达时仅在加载失败后提供重试。
 function Home({ game, top }: { game: Controls; top: number }) {
-  // 推广页已经确认开局，准备期间隐藏首页按钮，失败时保留原有重试入口。
-  if (game.autoStart && !game.failed) {
-    // 遮罩四边对称，面板用行内内距避免真机宿主重置间距。
-    return <View className="modal-backdrop" style={inset('0px', '0px')}>
-      <View className="guard-start-panel" style={inset('20px', '24px')}>
-        <Text className="guard-start-line guard-start-title">正在准备防线…</Text>
-        <Text className="guard-start-line">请留意周围障碍物。</Text>
-      </View>
-    </View>
-  }
+  if (game.autoStart && !game.failed) return null
   const { record, longest } = game.hud.profile
   return <View className="home-screen">
     <View className="home-bg-grid" /><View className="home-rift-glow" />

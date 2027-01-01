@@ -1,5 +1,5 @@
 import { Text, View } from '@tarojs/components'
-import { MAGAZINE_SIZE, MAX_HEALTH, PULSE_COST } from '../../engine/shared'
+import { MAX_HEALTH, PULSE_COST } from '../../engine/shared'
 import type { useCardPlatform } from '../../engine/useCardPlatform'
 
 import { inset } from './inset'
@@ -18,7 +18,7 @@ function clock(seconds: number) {
 // 使用同一套 HUD 主题，所有触控只发送命令，不在组件中执行战斗判定。
 export function BattleHud({ game, top }: { game: Controls; top: number }) {
   const h = game.hud
-  const lowAmmo = !h.reload && h.ammo <= MAGAZINE_SIZE * 0.2
+  const lowAmmo = !h.reload && h.ammo <= h.maxAmmo * 0.2
   const reload = Math.round(h.progress * 100) + '%'
   const ready = h.charge === PULSE_COST
   return <View className={h.phase === 'dying' ? 'hud-root last-hit' : 'hud-root'}>
@@ -27,13 +27,16 @@ export function BattleHud({ game, top }: { game: Controls; top: number }) {
       {/* 每次释放重新挂载三道波前，按主题样式依次扩散。 */}
       <View className="pulse-ring" /><View className="pulse-ring" /><View className="pulse-ring" />
     </View>}
+    {!!h.notice && <View className="pickup-notice">{h.notice}</View>}
     <View className="hud-top" style={{ top: top + 12 + 'px' }}>
       {/* 连杀信息展开时，雷达随生命面板向下移动。 */}
       <View className="hud-top-left">
         <View style={panel} className={'hud-panel health-panel' + (h.health <= 30 ? ' danger' : '')}>
-          <View className="hud-label">生命 HP</View>
+          <View className="hud-label">生命 HP {h.barriers > 0 && <Text className="shield-ready">盾 ×{h.barriers}</Text>}</View>
           <View className="health-value" style={{ marginBottom: '5px' }}>{Math.ceil(h.health)}</View>
           <View className="bar-track"><View className="bar-fill health-fill" style={{ width: h.health * 100 / MAX_HEALTH + '%' }} /></View>
+          {h.attack > 0 && <View className="card-power">攻击 +{h.attack}%</View>}
+          {h.pellets > 1 && <View className="card-spread">{h.pellets} 发齐射</View>}
           {h.combo > 0 && <View className="combo-meter" style={{ marginTop: '5px' }}>{h.combo} 连杀 · ×{h.multiplier}
             <View className="meter" style={{ width: h.comboRatio * 100 + '%' }} /></View>}
         </View>
@@ -102,15 +105,15 @@ export function BattleHud({ game, top }: { game: Controls; top: number }) {
       <View style={weapon} className={'weapon-dock' + (lowAmmo ? ' low-ammo' : h.reload ? ' reloading' : '')}>
         <View className="weapon-status" style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
           <View className="ammo-nums">
-            <Text className={'ammo-current' + (lowAmmo ? ' low' : '')}>{h.ammo}</Text>
-            <Text className="ammo-sep">/</Text><Text className="ammo-max">{MAGAZINE_SIZE}</Text>
+            <Text className={'ammo-current' + (lowAmmo ? ' low' : '')}>{h.burst ? '∞' : h.ammo}</Text>
+            {!h.burst && <Text className="ammo-max"> / {h.maxAmmo}</Text>}
           </View>
           <View className="bar-track ammo-track"><View className={'bar-fill ammo-fill' + (h.reload ? ' reloading' : '')}
-            style={{ width: h.reload ? reload : h.ammo * 100 / MAGAZINE_SIZE + '%' }} /></View>
-          <View className="ammo-hint">{h.reload ? '换弹 ' + reload : h.aimAssist ? '辅助' : '霓虹脉冲'}</View>
+            style={{ width: h.reload ? reload : h.ammo * 100 / h.maxAmmo + '%' }} /></View>
+          <View className="ammo-hint">{h.burst ? <Text className="burst-time">无限火力 {h.burst}s</Text> : h.reload ? '换弹 ' + reload : h.aimAssist ? '辅助' : '霓虹脉冲'}</View>
         </View>
-        <View className={'reload-btn' + (!h.reload && h.ammo < MAGAZINE_SIZE ? ' ready' : '')} onClick={game.reload}>
-          ↻ {h.reload ? '换弹中' : '换弹'}
+        <View className={'reload-btn' + (!h.reload && h.ammo < h.maxAmmo ? ' ready' : '')} onClick={game.reload}>
+          ↻ {h.burst ? '免换弹' : h.reload ? '换弹中' : '换弹'}
         </View>
       </View>
     </View>

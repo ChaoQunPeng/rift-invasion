@@ -73,6 +73,23 @@ export class AudioManager {
     }
   }
 
+  /** 拾取时播放短促上扬提示音，与枪声区分。 */
+  public playPickup(): void {
+    if (!this.ensureReady()) return;
+    const ctx = this.ctx!;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.frequency.setValueAtTime(620, now);
+    osc.frequency.exponentialRampToValueAtTime(1350, now + 0.14);
+    gain.gain.setValueAtTime(0.16, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+    osc.connect(gain);
+    gain.connect(this.masterGain!);
+    osc.start(now);
+    osc.stop(now + 0.23);
+  }
+
   public playShoot(): void {
     if (!this.ensureReady()) return;
     const ctx = this.ctx!;

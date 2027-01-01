@@ -1,11 +1,19 @@
 // 兴趣卡沙箱只上传子工程。按白名单同步战斗源码，不复制 Web 入口、状态库或设备实现。
 import { readFileSync, writeFileSync } from 'node:fs'
+import { posix } from 'node:path'
 import ts from 'typescript'
 
 const source = path => readFileSync(new URL('../src/' + path + '.ts', import.meta.url), 'utf8')
 const target = new URL('../platforms/douyin-card/src/engine/shared.ts', import.meta.url)
+// 注册表是道具清单的唯一来源，只收录 items 目录下直接导入的定义。
+const pickupModules = ts.createSourceFile('registry.ts', source('engine/pickups/registry'), ts.ScriptTarget.Latest)
+  .statements.filter(ts.isImportDeclaration)
+  .map(node => node.moduleSpecifier.text)
+  .filter(dep => /^\.\/items\/\w+$/.test(dep))
+  .map(dep => posix.join('pickups', dep))
 const modules = ['Waves', 'BugArmor', 'JellyVisuals', 'Enemy', 'Lord',
-  'EnemyManager', 'Rift', 'ParticleSystem', 'WeaponSystem', 'RadarSystem']
+  'EnemyManager', 'Rift', 'ParticleSystem', 'pickups/PickupTypes', ...pickupModules,
+  'pickups/registry', 'pickups/PickupManager', 'pickups/PickupRenderer', 'WeaponSystem', 'RadarSystem']
 const types = new Set()
 
 // 只在兴趣卡产物中接入独立刷怪规则。源模块结构变化时中止同步，避免悄悄恢复 H5 规则。
@@ -37,7 +45,10 @@ function scoped(name) {
   function visit(node) {
     if (ts.isImportDeclaration(node)) {
       const dep = node.moduleSpecifier.text
-      if (!['three', './Progression', '../types/game', '../state/GameState', ...modules.map(m => './' + m)].includes(dep))
+      // 嵌套目录使用相对路径，解析后仍须命中共享源码白名单。
+      const resolved = posix.join(posix.dirname(name), dep)
+      if (!['three', './Progression', '../types/game', '../state/GameState'].includes(dep) &&
+          !(dep.startsWith('.') && modules.includes(resolved)))
         throw Error('请先核对新增平台依赖 ' + dep)
       edits.push([node.getStart(), node.end, ''])
     }
@@ -77,7 +88,7 @@ ${rules.map(s => s.getText()).join('\n')}
 // 共享几何体、材质、向量只属于当前画布，页面销毁后不跨实例复用。
 export function createCombat(THREE: ScopedThreejs) {
 ${body}
-  return { EnemyManager, WeaponSystem, ParticleSystem, RadarSystem, emptyLevels, disposeBugArmor }
+  return { EnemyManager, PickupRenderer, WeaponSystem, ParticleSystem, RadarSystem, emptyLevels, disposeBugArmor }
 }
 `)
 
@@ -100,7 +111,8 @@ ${visuals}
 
 // 保留 H5 的设计像素，避免 Taro 再次缩放。排除桌面调试面板和浏览器挂载层。
 const css = readFileSync(new URL('../src/styles/game.css', import.meta.url), 'utf8')
-const sections = css.split(/(?=\/\* ==================== )/)
+// 兴趣卡已有独立的阵亡过场，只同步共用的战斗与拾取样式。
+const sections = css.replace(/\/\* 阵亡时仅处理摄像头[\s\S]*?(?=\/\* 拾取提示)/, '').split(/(?=\/\* ==================== )/)
 const mobile = sections.slice(1).filter(part => !/^\/\* =+ (Debug Panel|3-Layer)/.test(part))
 const theme = css.slice(0, css.indexOf('}') + 1).replace(':root', '.guard')
 const styles = [theme, ...mobile].join('\n').replace(/(\d)px/g, '$1PX')

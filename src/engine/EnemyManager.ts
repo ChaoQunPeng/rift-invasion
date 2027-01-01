@@ -14,10 +14,17 @@ export interface EnemyUpdateEvents {
   laserWarningPos?: THREE.Vector3;
 }
 
-/**
- * Spawns, updates, and manages all 3D monsters in independent world coordinates
- * across the full 360° sphere around the player.
- */
+const worldUp = new THREE.Vector3(0, 1, 0);
+
+/** 相对当前视线按 60%、30%、10% 选择三个 30° 区间，区间内均匀抽取，左右等概率。 */
+function randomSpawnOffset(): number {
+  const roll = Math.random();
+  const start = roll < 0.6 ? 0 : roll < 0.9 ? 30 : 60;
+  const side = Math.random() < 0.5 ? -1 : 1;
+  return THREE.MathUtils.degToRad(side * (start + Math.random() * 30));
+}
+
+/** 只在出生时使用玩家朝向，已生成的敌人始终在世界坐标中独立移动。 */
 export class EnemyManager {
   private readonly scene: THREE.Scene;
   private readonly enemies: Enemy[] = [];
@@ -107,7 +114,7 @@ export class EnemyManager {
   }
 
   /** 经典模式按局内秒数推进，生存模式沿用原刷怪曲线。 */
-  public update(dt: number, elapsedProgress: number, classicTime: number | null): EnemyUpdateEvents {
+  public update(dt: number, elapsedProgress: number, classicTime: number | null, spawnYaw: number): EnemyUpdateEvents {
     const events: EnemyUpdateEvents = {
       attacks: [],
       spawns: [],
@@ -131,6 +138,8 @@ export class EnemyManager {
         const lord = new Lord(this.scene);
         this.lord = lord;
         for (const part of [lord.body, ...lord.cores]) {
+          // 预警开始时整体旋转领主与双核，保持左右间距和巨型裂隙对齐。
+          part.root.position.applyAxisAngle(worldUp, spawnYaw);
           this.enemies.push(part);
           this.enemyMap.set(part.id, part);
         }
@@ -144,7 +153,7 @@ export class EnemyManager {
       const targetMax = Math.round(4 + elapsedProgress * 8);
 
       if (this.spawnTimer <= 0 && alive < targetMax) {
-        const pos = this.spawnRandomEnemy(elapsedProgress);
+        const pos = this.spawnRandomEnemy(elapsedProgress, spawnYaw);
         events.spawns.push({ position: pos, giant: false });
 
         // Spawn interval tightens from ~2.4s down to ~1.05s
@@ -171,8 +180,9 @@ export class EnemyManager {
 
     if (this.lord) {
       const lordResult = this.lord.update(enemyDt, () => {
-        for (const x of [-4,4]) {
-          const pos = new THREE.Vector3(x,0,-10);
+        // 召唤时重新读取本帧朝向，沿用双虫的左右阵型。
+        for (const x of [-4, 4]) {
+          const pos = new THREE.Vector3(x, 0, -10).applyAxisAngle(worldUp, spawnYaw);
           this.spawn('bug', pos, 1);
           events.spawns.push({ position: pos, giant: false });
         }
@@ -195,10 +205,10 @@ export class EnemyManager {
     disposeSharedEnemyGeometries();
   }
 
-  /** 首道裂隙固定在眼平线前方，后续按波次选择敌人和方位。 */
-  private spawnRandomEnemy(elapsedProgress: number): THREE.Vector3 {
+  /** 首道裂隙固定在眼平线前方，后续各波共用前方扇区分布。 */
+  private spawnRandomEnemy(elapsedProgress: number, spawnYaw: number): THREE.Vector3 {
     if (this.wave?.id === 'intro' && this.spawnedTotal === 0) {
-      const front = new THREE.Vector3(0, 0, -14);
+      const front = new THREE.Vector3(0, 0, -14).applyAxisAngle(worldUp, spawnYaw);
       this.spawn('eye', front, 1);
       return front;
     }
@@ -206,30 +216,8 @@ export class EnemyManager {
       (this.spawnedTotal % 2 ? 'bug' : 'crystal') : this.pickEnemyType(elapsedProgress);
     const radius = 13 + Math.random() * 8;
 
-    // Horizontal azimuth: strongly favor the player's front view so combat stays
-    // comfortable without constant 180° turns:
-    // ~75% core front cone (-50°..+50°), ~18% front flanks (±50°..±90°), ~7% rare rear ambush.
-    let azimuth: number;
-    if (this.wave?.id === 'intro') {
-      azimuth = (Math.random() - 0.5) * 0.32;
-    } else if (this.wave?.id === 'flanks') {
-      azimuth = (this.spawnedTotal % 2 ? 1 : -1) * 0.95;
-    } else if (this.spawnedTotal === 0) {
-      azimuth = THREE.MathUtils.degToRad((Math.random() - 0.5) * 40); // Dead-ahead (-20°..+20°)
-    } else if (this.spawnedTotal === 1) {
-      const side = Math.random() > 0.5 ? 1 : -1;
-      azimuth = THREE.MathUtils.degToRad(side * (25 + Math.random() * 30)); // Front-left or front-right
-    } else {
-      const r = Math.random();
-      if (r < 0.75) {
-        azimuth = THREE.MathUtils.degToRad((Math.random() - 0.5) * 100); // Core front (-50°..+50°)
-      } else if (r < 0.93) {
-        const side = Math.random() > 0.5 ? 1 : -1;
-        azimuth = THREE.MathUtils.degToRad(side * (50 + Math.random() * 40)); // Side flanks (±50°..±90°)
-      } else {
-        azimuth = Math.PI * 0.5 + Math.random() * Math.PI; // Occasional rear (+90°..+270°)
-      }
-    }
+    // 下方公式以 +X 为正偏角，与 Three.js 绕 Y 轴的正旋转方向相反。
+    const azimuth = randomSpawnOffset() - spawnYaw;
 
     // Vertical elevation: keep enemies in a comfortable eye-level frontal band (-10° to +12°),
     // weighted toward horizontal (~0°) so the player never has to raise the phone overhead.

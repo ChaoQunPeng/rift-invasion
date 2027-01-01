@@ -22,6 +22,8 @@ export interface ShotOutcome {
   muzzlePos: THREE.Vector3;
   impacts: Impact[];
   missPoint?: THREE.Vector3;
+  pickup?: THREE.Object3D;
+  sideMisses?: THREE.Vector3[];
 }
 
 export interface WeaponLayout {
@@ -98,7 +100,37 @@ export class WeaponSystem {
   private readonly hits: THREE.Intersection[] = [];
   private readonly projVec = new THREE.Vector3();
 
-  constructor(camera: THREE.PerspectiveCamera) {
+  private readonly sideEnds = Array.from({ length: 4 }, () => new THREE.Vector3());
+  private readonly sideAim = new THREE.Vector2();
+  private readonly pickupHits: THREE.Intersection[] = [];
+  private powerBonus = 0;
+  private spread = 0;
+  public burstActive = false;
+
+  /** 接收本局累计的攻击加成比例。 */
+  public setPowerBonus(bonus: number) {
+    this.powerBonus = bonus;
+  }
+
+  /** 每层多重射击在中央弹道两侧各加一条射线。 */
+  public setSpread(spread: number) {
+    this.spread = spread;
+  }
+
+  /** 扩容同时补满，取消最后一发触发的自动换弹。 */
+  public expandMagazine(amount: number) {
+    this.maxAmmo += amount;
+    this.refillMagazine();
+  }
+
+  /** 补满当前弹匣，并取消最后一发可能触发的自动换弹。 */
+  public refillMagazine() {
+    this.ammo = this.maxAmmo;
+    this.isReloading = false;
+    this.reloadTimer = 0;
+  }
+
+  constructor(camera: THREE.PerspectiveCamera, private readonly pickupTargets: THREE.Object3D[] = []) {
     this.camera = camera;
     this.weaponGroup = new THREE.Group();
     // Positioned at lower-right foreground of camera view
@@ -205,11 +237,7 @@ export class WeaponSystem {
 
   public setInfiniteAmmo(enabled: boolean): void {
     this.infiniteAmmo = enabled;
-    if (enabled) {
-      this.isReloading = false;
-      this.reloadTimer = 0;
-      this.ammo = this.maxAmmo;
-    }
+    if (enabled) this.refillMagazine();
   }
 
   public setTriggerHeld(held: boolean): void {
@@ -225,6 +253,9 @@ export class WeaponSystem {
 
   /** 开局装备脉冲步枪和已解锁涂装，局内强化独立计算。 */
   public reset(color: number): void {
+    this.setPowerBonus(0);
+    this.setSpread(0);
+    this.burstActive = false;
     this.maxAmmo = MAGAZINE_SIZE;
     this.bodyMat.color.setHex(color);
     this.ammo = this.maxAmmo;
@@ -289,8 +320,11 @@ export class WeaponSystem {
       flashMat.opacity = 0;
     }
 
-    // Pulse weapon rail color when reloading or low ammo
-    if (this.isReloading) {
+    // 无限火力期间枪身显示橙色能量。
+    if (this.burstActive) {
+      this.energyRailMat.emissive.setHex(0xff8800);
+      this.energyRailMat.emissiveIntensity = 2;
+    } else if (this.isReloading) {
       this.energyRailMat.emissive.setHex(0xc084fc);
       this.energyRailMat.emissiveIntensity = 1.3 + Math.sin(this.idleTime * 16) * 0.7;
     } else if (this.ammo <= this.maxAmmo * 0.2) {
@@ -393,7 +427,12 @@ export class WeaponSystem {
     const targets = enemyManager.getRaycastTargets();
     this.hits.length = 0;
     this.raycaster.intersectObjects(targets, false, this.hits);
-    if (mode === 'auto' && !this.hits.length) return null;
+    // 道具光球绘制在最前层，准星直接命中时优先拾取，辅助瞄准不吸附道具。
+    this.pickupHits.length = 0;
+    // 仅中央射线检测在场光球，按交点距离只拾取最近的一个。
+    if (this.pickupTargets.length) this.raycaster.intersectObjects(this.pickupTargets, false, this.pickupHits);
+    const pickup = this.pickupHits[0];
+    if (mode === 'auto' && !this.hits.length && !pickup) return null;
     const assisted = mode === 'assisted' && !this.hits.length;
     if (assisted) this.assistRay(targets);
 
@@ -404,9 +443,10 @@ export class WeaponSystem {
     this.muzzleAnchor.getWorldPosition(this.muzzleWorld);
 
     const muzzlePos = this.muzzleWorld.clone();
+    if (pickup) return { muzzlePos, impacts: [], pickup: pickup.object, missPoint: pickup.point };
     const impacts: Impact[] = [];
     const ray = this.raycaster.ray;
-    const base = 24 * (1 + 0.3 * levels.power);
+    const base = 24 * (1 + 0.3 * levels.power + this.powerBonus);
     const struck = new Set<Enemy>();
     let firstHitPoint: THREE.Vector3 | null = null;
 
@@ -423,6 +463,26 @@ export class WeaponSystem {
       if (!firstHitPoint) firstHitPoint = hit.point;
       struck.add(enemy);
       if (struck.size >= 1 + levels.pierce) break;
+    }
+
+    // 侧弹间隔 4°，各自结算半伤。主弹落空时仍保留侧弹命中。
+    if (this.spread) {
+      const missPoint = firstHitPoint ? undefined : ray.at(32, this.missPoint);
+      const sideMisses: THREE.Vector3[] = [];
+      const halfWidth = Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)) * this.camera.aspect;
+      for (let i = -this.spread; i <= this.spread; i++) {
+        if (!i) continue;
+        this.sideAim.set(Math.tan(THREE.MathUtils.degToRad(i * 4)) / halfWidth, 0);
+        this.raycaster.setFromCamera(this.sideAim, this.camera);
+        this.hits.length = 0;
+        this.raycaster.intersectObjects(targets, false, this.hits);
+        const hit = this.hits[0];
+        const enemy = hit && enemyManager.getEnemyById(hit.object.userData.enemyId);
+        // 同轮前一颗子弹可能已经击杀该目标。
+        if (enemy?.targetable) impacts.push(this.hit(enemy, muzzlePos, hit.point, Math.round(base / 2)));
+        else sideMisses.push(ray.at(32, this.sideEnds[sideMisses.length]));
+      }
+      return { muzzlePos, impacts, missPoint, sideMisses };
     }
 
     if (!firstHitPoint) return { muzzlePos, impacts, missPoint: ray.at(32, this.missPoint) };

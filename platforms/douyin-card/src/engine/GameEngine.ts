@@ -4,7 +4,7 @@ import { createCombat, endlessWave, MAX_HEALTH, MAGAZINE_SIZE, COMBO_SECONDS, co
   type RadarBlip, type EdgeIndicator } from './shared'
 
 // 核心只发送战斗事件，宿主负责合成和播放。
-export type SoundCue = 'shot' | 'hit' | 'crit' | 'kill' | 'reload' | 'ready' | 'hurt' | 'pulse' | 'death'
+export type SoundCue = 'shot' | 'hit' | 'crit' | 'kill' | 'reload' | 'ready' | 'hurt' | 'pulse' | 'death' | 'pickup' | 'block'
 type Species = keyof typeof bestiary
 type Phase = 'home' | 'playing' | 'paused' | 'archive' | 'dying' | 'result'
 type Damage = { id: number; expires: number; x: number; y: number; text: string; kind: string }
@@ -15,6 +15,7 @@ export const blankProfile: Profile = { aimAssist: false, autoFire: false, record
 export const initialHud = {
   phase: 'home' as Phase, profile: blankProfile, levels: emptyLevels,
   aimAssist: false, autoFire: false, health: MAX_HEALTH, ammo: MAGAZINE_SIZE,
+  maxAmmo: MAGAZINE_SIZE, barriers: 0, attack: 0, pellets: 1, burst: 0, notice: '',
   reload: false, progress: 0, seconds: 0, wave: 1, kills: 0, score: 0, hurt: false,
   combo: 0, comboRatio: 0, multiplier: 1, bestCombo: 0, charge: 0, shots: 0, hits: 0, crits: 0,
   accuracy: 0, rating: rateMatch(false, 0, 0), marker: '', sequence: 0, pulse: 0,
@@ -28,7 +29,9 @@ export function createEndless(three: ScopedThreejs, scene: ThreeScene, camera: T
   publish: (state: Hud) => void, profile: Profile, save: (value: Profile) => void, sound: (cue: SoundCue) => void) {
   const core = createCombat(three)
   const enemies = new core.EnemyManager(scene)
-  const weapon = new core.WeaponSystem(camera)
+  // 道具和怪物在同一画布逐帧移动，HUD 只接收中文提示。
+  const pickups = new core.PickupRenderer(scene)
+  const weapon = new core.WeaponSystem(camera, pickups.targets)
   const particles = new core.ParticleSystem(scene)
   particles.setQuality('medium')
   const radar = new core.RadarSystem()
@@ -48,7 +51,8 @@ export function createEndless(three: ScopedThreejs, scene: ThreeScene, camera: T
     hudTime = 0
     const { blips, indicators } = radar.compute(camera, enemies.getEnemies())
     state.damage = state.damage.filter(item => item.expires > elapsed)
-    publish({ ...state, blips, indicators: indicators.map(item => ({
+    publish({ ...state, maxAmmo: weapon.getMaxAmmo(),
+      burst: pickups.seconds, notice: pickups.message, blips, indicators: indicators.map(item => ({
       ...item, left: 50 + 43 * Math.sin(item.angle), top: 50 - 39 * Math.cos(item.angle),
     })), wave: endlessWave(elapsed), seconds: elapsed, ammo: weapon.getAmmo(),
       reload: weapon.getIsReloading(), progress: weapon.getReloadProgress(),
@@ -76,6 +80,8 @@ export function createEndless(three: ScopedThreejs, scene: ThreeScene, camera: T
     const { profile, aimAssist, autoFire } = state
     state = { ...initialHud, profile, aimAssist, autoFire }
     enemies.reset()
+    pickups.reset()
+    weapon.setInfiniteAmmo(false)
     particles.clear()
     weapon.reset(profile.discovered.includes('lord') ? 0xc084fc : profile.discovered.length ? 0xfbbf24 : 0x1e1b4b)
     flash.intensity = 0
@@ -102,6 +108,8 @@ export function createEndless(three: ScopedThreejs, scene: ThreeScene, camera: T
       }]
       if (!impact.isKill) continue
       state.kills++
+      // 多目标命中逐个结算击杀回血，最多回满。
+      state.health = Math.min(MAX_HEALTH, state.health + pickups.healthPerKill)
       state.combo++
       comboTime = COMBO_SECONDS
       state.bestCombo = Math.max(state.bestCombo, state.combo)
@@ -146,13 +154,22 @@ export function createEndless(three: ScopedThreejs, scene: ThreeScene, camera: T
     hit = Math.max(0, hit - dt)
     comboTime = Math.max(0, comboTime - dt)
     if (!comboTime) state.combo = 0
-    // 抖音版只按时间递增波次，跨波时不暂停，也不发放强化。
+    // 掉落计时独立于波次，暂停时两个时钟一起冻结。
+    // 体感旋转刚刚更新，先刷新相机逆矩阵再判断光球是否对准。
+    camera.updateMatrixWorld()
+    pickups.update(dt, camera, state.barriers, weapon, false)
     // 兴趣卡单独按波次控制刷怪，沿用原有的速度与怪物种类成长曲线。
     const wave = endlessWave(elapsed)
     const events = enemies.update(dt, Math.min(1, (wave - 1) / 8), null, wave)
     for (const spawn of events.spawns) particles.spawnRift(spawn.position, spawn.giant)
-    if (events.attacks.length) sound('hurt')
+    // 同一帧先逐次抵挡，只有穿过屏障的攻击才触发受伤反馈。
+    if (events.attacks.length > state.barriers) sound('hurt')
+    else if (events.attacks.length) sound('block')
     for (const attack of events.attacks) {
+      if (state.barriers) {
+        state.barriers--
+        continue
+      }
       state.health = Math.max(0, state.health - attack.damage)
       hurt = 0.32
     }
@@ -181,7 +198,19 @@ export function createEndless(three: ScopedThreejs, scene: ThreeScene, camera: T
       sound('shot')
       flash.position.copy(shot.muzzlePos)
       flash.intensity = 4.5
-      state.shots++
+      // 道具命中只结算一次，不影响对敌命中率。
+      if (shot.pickup) {
+        const item = pickups.collect(shot.pickup)
+        const { power, spread } = pickups.levels
+        state.barriers += pickups.applyEffect(weapon)
+        state.attack = power * 20
+        state.pellets = 1 + spread * 2
+        particles.spawnHitSparks(shot.pickup.position, parseInt(item.color.slice(1), 16))
+        sound('pickup')
+      } else state.shots++
+      if (shot.sideMisses) {
+        for (const end of shot.sideMisses) particles.spawnBeam(shot.muzzlePos, end, false)
+      }
       if (shot.impacts.length) state.hits++
       if (shot.missPoint) particles.spawnBeam(shot.muzzlePos, shot.missPoint, false)
       resolve(shot.impacts, false)
@@ -240,6 +269,7 @@ export function createEndless(three: ScopedThreejs, scene: ThreeScene, camera: T
     // 销毁实例后再清除当前画布的共享材质。
     dispose() {
       release()
+      pickups.dispose()
       scene.remove(flash)
       particles.dispose()
       weapon.dispose()

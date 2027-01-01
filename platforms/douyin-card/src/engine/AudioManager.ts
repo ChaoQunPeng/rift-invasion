@@ -6,6 +6,9 @@ import type { SoundCue } from './GameEngine'
 // 每发间隔为 135ms，将枪声和普通命中尾音控制在间隔以内。
 type Layer = [number, number, number, number, number, number]
 const effects: Record<SoundCue, Layer[]> = {
+  // 拾取上扬，屏障抵挡使用短促下行音。
+  pickup: [[0, 220, 620, 1350, .3, 0]],
+  block: [[0, 120, 760, 320, .28, .06]],
   shot: [[0, 110, 740, 105, .44, .08], [0, 38, 215, 70, .35, .42]],
   hit: [[0, 75, 520, 1220, .32, .04], [4, 52, 1650, 970, .18, .15]],
   crit: [[0, 125, 1350, 2280, .34, .02], [0, 85, 2740, 2020, .18, .04]],

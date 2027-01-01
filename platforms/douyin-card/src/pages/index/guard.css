@@ -1895,3 +1895,30 @@
   line-height: 1.45;
   color: var(--text-soft);
 }
+
+/* 拾取提示避开中央准星，常驻增益跟随生命面板。 */
+.pickup-notice {
+  position: absolute;
+  top: 32%;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 7PX 14PX;
+  border: 1PX solid #87f5dc88;
+  border-radius: 20PX;
+  background: #061923df;
+  color: #aeffe6;
+  font-size: 14PX;
+  font-weight: 700;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.pickup-stats {
+  display: grid;
+  gap: 2PX;
+  margin-top: 5PX;
+  font-size: 11PX;
+  font-weight: 700;
+  color: #d8b4fe;
+}
+.pickup-stats span:first-child { color: #ffadad; }
+.burst-time { color: #ffc066; }
